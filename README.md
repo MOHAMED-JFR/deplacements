@@ -46,6 +46,16 @@ npm run dev                 # serveur (port 3000) + écrans (http://localhost:51
 - **Documents imprimables (OM, état des sommes dues)** : `frontend/src/pages/ordres/impression/`
 - **Données de départ (barème, grades, juridictions)** : `backend/prisma/seed.ts`
 
+## Logo officiel
+
+Fichiers dans `frontend/public/`, tirés du logo publié sur courdescomptes.ma (`logo-fr-1.png`, 3454 × 886) :
+
+- `sceau-cdc.png` (256 × 256) : sceau seul, pour l'en-tête, la page de connexion et les documents imprimés ;
+- `favicon.png` (64 × 64) : icône de l'onglet ;
+- `logo-cdc.png` (1200 px) : logo complet (sceau + « Royaume du Maroc / Cour des comptes »), réservé aux futurs modèles officiels.
+
+À remplacer par les fichiers fournis par le service de communication de la Cour s'ils existent (mêmes noms).
+
 ## Règles importantes
 
 - Toutes les routes du serveur exigent une connexion, sauf celles marquées `@Public()`.

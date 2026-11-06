@@ -14,7 +14,7 @@ export function EnTeteOfficiel({ o }: { o: OrdreMission }) {
         <p className="mt-0.5">Cour des comptes</p>
         <p className="mt-1 text-[10px] font-medium normal-case">{o.juridiction.nom}</p>
       </div>
-      <img src="/embleme.svg" alt="" className="h-14 w-14" />
+      <img src="/sceau-cdc.png" alt="Sceau de la Cour des comptes" className="h-20 w-20" />
       <div className="text-right text-[13px] leading-snug font-semibold text-slate-800" dir="rtl" lang="ar">
         <p>المملكة المغربية</p>
         <p>المجلس الأعلى للحسابات</p>

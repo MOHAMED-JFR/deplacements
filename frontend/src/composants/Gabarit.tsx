@@ -56,7 +56,7 @@ export default function Gabarit() {
     <div className="flex min-h-screen flex-col">
       <header className="no-print bg-cdc-900 text-white shadow">
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3">
-          <img src="/embleme.svg" alt="" className="h-10 w-10 rounded-lg" />
+          <img src="/sceau-cdc.png" alt="" width={44} height={44} className="h-11 w-11 shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-base font-bold leading-tight">Cour des comptes</p>
             <p className="truncate text-xs text-cdc-100">Indemnités de déplacement</p>

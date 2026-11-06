@@ -35,7 +35,7 @@ export default function Connexion() {
       <main className="flex flex-1 items-center justify-center px-4 py-10">
         <div className="w-full max-w-md">
           <div className="mb-8 flex flex-col items-center text-center text-white">
-            <img src="/embleme.svg" alt="" className="mb-4 h-16 w-16 rounded-2xl shadow-lg" />
+            <img src="/sceau-cdc.png" alt="Sceau de la Cour des comptes" width={96} height={96} className="mb-4 h-24 w-24 rounded-full shadow-lg" />
             <p className="text-sm font-medium tracking-wide text-or-400" lang="ar" dir="rtl">
               المجلس الأعلى للحسابات
             </p>
