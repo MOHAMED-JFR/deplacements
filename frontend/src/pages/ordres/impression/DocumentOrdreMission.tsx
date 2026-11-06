@@ -14,7 +14,7 @@ export default function DocumentOrdreMission({ o, imprimePar }: { o: OrdreMissio
       <EnTeteOfficiel o={o} />
       <TitreDocument
         titre="Ordre de mission"
-        sousTitre={o.zone === 'etranger' ? `Mission à l’étranger${o.pays ? ` — ${o.pays.nom}` : ''}` : 'Mission à l’intérieur du Royaume'}
+        sousTitre={o.zone === 'etranger' ? `Mission à l’étranger${o.pays ? ` — ${o.pays}` : ''}` : 'Mission à l’intérieur du Royaume'}
         o={o}
       />
 
@@ -34,7 +34,7 @@ export default function DocumentOrdreMission({ o, imprimePar }: { o: OrdreMissio
 
       <table className="mb-4 w-full">
         <tbody>
-          <Ligne libelle="De se rendre à">{destinations}{o.pays && ` (${o.pays.nom})`}</Ligne>
+          <Ligne libelle="De se rendre à">{destinations}{o.pays && ` (${o.pays})`}</Ligne>
           <Ligne libelle="Objet de la mission"><span className="font-normal">{o.objet}</span></Ligne>
           {premier && (
             <Ligne libelle="Période">

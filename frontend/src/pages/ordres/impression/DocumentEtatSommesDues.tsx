@@ -14,7 +14,7 @@ export default function DocumentEtatSommesDues({ o, imprimePar }: { o: OrdreMiss
       <EnTeteOfficiel o={o} />
       <TitreDocument
         titre="État des sommes dues"
-        sousTitre={`Indemnités de déplacement — ${o.zone === 'etranger' ? `mission à l’étranger${o.pays ? ` (${o.pays.nom})` : ''}` : 'mission à l’intérieur du Royaume'}`}
+        sousTitre={`Indemnités de déplacement — ${o.zone === 'etranger' ? `mission à l’étranger${o.pays ? ` (${o.pays})` : ''}` : 'mission à l’intérieur du Royaume'}`}
         o={o}
       />
 

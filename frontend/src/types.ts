@@ -68,7 +68,7 @@ export const LIBELLE_SITUATION: Record<SituationFamiliale, string> = {
 
 export type Zone = 'interieur' | 'etranger';
 export type StatutOrdre = 'brouillon' | 'enregistre' | 'vise' | 'regle';
-export type ModeReglement = 'virement' | 'cheque';
+export type ModeReglement = 'especes' | 'virement' | 'cheque';
 export type MoyenTransport = 'voiture_service' | 'vehicule_personnel' | 'train' | 'avion' | 'autocar' | 'autre';
 
 export interface Pays {
@@ -120,7 +120,8 @@ export interface OrdreMission {
   };
   grade: { id: number; libelle: string; corps: Corps };
   juridiction: { id: number; code: string; nom: string; ville: string };
-  pays: { id: number; nom: string } | null;
+  /** Pays de destination (étranger), texte libre */
+  pays: string | null;
   historique: {
     creePar: string;
     creeLe: string;
@@ -167,6 +168,7 @@ export const LIBELLE_TRANSPORT: Record<MoyenTransport, string> = {
 };
 
 export const LIBELLE_REGLEMENT: Record<ModeReglement, string> = {
+  especes: 'Espèces',
   virement: 'Virement',
   cheque: 'Chèque',
 };

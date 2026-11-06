@@ -47,6 +47,7 @@ enum SituationFamiliale {
 }
 
 enum ModeReglement {
+  especes
   virement
   cheque
 }
@@ -242,11 +243,11 @@ model Utilisateur {
 
 // ───────────────────── Ordres de mission ─────────────────────
 
+/// Liste de suggestions pour la saisie du pays (le pays de l'ordre est un texte libre)
 model Pays {
   id      Int            @id @default(autoincrement())
   codeIso String         @unique @map("code_iso") @db.Char(2)
   nom     String         @db.VarChar(100)
-  ordres  OrdreMission[]
 
   @@map("pays")
 }
@@ -277,7 +278,8 @@ model OrdreMission {
   gradeId            Int            @map("grade_id")
   dateOrdre          DateTime       @map("date_ordre") @db.Date
   zone               Zone
-  paysId             Int?           @map("pays_id")
+  /// Pays de destination (mission à l'étranger), saisi librement
+  paysDestination    String?        @map("pays_destination") @db.VarChar(100)
   objet              String         @db.Text
   modeReglement      ModeReglement  @map("mode_reglement")
   statut             StatutOrdre    @default(brouillon)
@@ -300,7 +302,6 @@ model OrdreMission {
   juridiction        Juridiction    @relation(fields: [juridictionId], references: [id])
   fonctionnaire      Fonctionnaire  @relation(fields: [fonctionnaireId], references: [id])
   grade              Grade          @relation(fields: [gradeId], references: [id])
-  pays               Pays?          @relation(fields: [paysId], references: [id])
   creePar            Utilisateur    @relation("OrdreCreePar", fields: [creeParId], references: [id])
   enregistrePar      Utilisateur?   @relation("OrdreEnregistrePar", fields: [enregistreParId], references: [id])
   visePar            Utilisateur?   @relation("OrdreVisePar", fields: [viseParId], references: [id])

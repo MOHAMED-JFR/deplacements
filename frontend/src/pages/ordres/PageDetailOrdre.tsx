@@ -135,7 +135,7 @@ export default function PageDetailOrdre() {
           </div>
           <p className="mt-1 text-sm text-slate-500">
             {o.numeroTracabilite && <>Traçabilité : <span className="font-mono">{o.numeroTracabilite}</span> • </>}
-            {o.zone === 'etranger' ? `Étranger${o.pays ? ` (${o.pays.nom})` : ''}` : 'Intérieur'} • OM du {dateFr(o.dateOrdre)} • {o.juridiction.code}
+            {o.zone === 'etranger' ? `Étranger${o.pays ? ` (${o.pays})` : ''}` : 'Intérieur'} • OM du {dateFr(o.dateOrdre)} • {o.juridiction.code}
           </p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">

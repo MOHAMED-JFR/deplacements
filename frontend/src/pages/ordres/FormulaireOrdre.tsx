@@ -22,6 +22,7 @@ import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dirhams, libelleBareme } from '../../format';
 import { useDiffere } from '../../hooks';
 import {
+  LIBELLE_REGLEMENT,
   LIBELLE_TRANSPORT,
   type ModeReglement,
   type MoyenTransport,
@@ -68,12 +69,19 @@ function etapeVide(lieuDepart: string, date = aujourdhui()): Etape {
   };
 }
 
-const champ =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-cdc-600 focus:ring-2 focus:ring-cdc-100 disabled:bg-slate-100';
+/** Apparence commune des champs, sans largeur (la largeur est choisie champ par champ) */
+const bordure =
+  'rounded-lg border border-slate-300 bg-white py-2 text-sm outline-none focus:border-cdc-600 focus:ring-2 focus:ring-cdc-100 disabled:bg-slate-100';
+const champ = `w-full px-3 ${bordure}`;
+/** Date à côté d'une heure : la date occupe la place restante et peut rétrécir */
+const champDate = `min-w-0 flex-1 px-2 ${bordure}`;
+/** Heure au quart d'heure : largeur fixe, juste assez pour « 23:45 » */
+const champHeure = `w-[5.5rem] shrink-0 px-2 font-mono ${bordure}`;
 
-function Libelle({ texte, requis, children }: { texte: string; requis?: boolean; children: ReactNode }) {
+function Libelle({ texte, requis, children, className = '' }: { texte: string; requis?: boolean; children: ReactNode; className?: string }) {
   return (
-    <label className="block text-sm">
+    // min-w-0 : une cellule de grille ne déborde jamais de sa colonne
+    <label className={`block min-w-0 text-sm ${className}`}>
       <span className="mb-1 block text-xs font-medium text-slate-600">
         {texte} {requis && <span className="text-red-600">*</span>}
       </span>
@@ -97,8 +105,8 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
 
   const [dateOrdre, setDateOrdre] = useState(ordre?.dateOrdre ?? aujourdhui());
   const [zone, setZone] = useState<Zone>(ordre?.zone ?? 'interieur');
-  const [paysId, setPaysId] = useState(ordre?.pays ? String(ordre.pays.id) : '');
-  const [modeReglement, setModeReglement] = useState<ModeReglement>(ordre?.modeReglement ?? 'virement');
+  const [pays, setPays] = useState(ordre?.pays ?? '');
+  const [modeReglement, setModeReglement] = useState<ModeReglement>(ordre?.modeReglement ?? 'especes');
   const [objet, setObjet] = useState(ordre?.objet ?? 'Mission officielle de contrôle et d’audit');
   const [agent, setAgent] = useState<AgentChoisi | null>(
     ordre
@@ -202,7 +210,7 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
         fonctionnaireId: agent!.id,
         dateOrdre,
         zone,
-        paysId: zone === 'etranger' && paysId ? Number(paysId) : null,
+        paysDestination: zone === 'etranger' ? pays.trim() || null : null,
         objet,
         modeReglement,
         etapes: etapes.map((e) => ({
@@ -236,7 +244,7 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
   function verifier(form: HTMLFormElement, definitif: boolean) {
     setErreur(null);
     if (!agent) return setErreur('Choisissez le fonctionnaire / magistrat concerné.');
-    if (zone === 'etranger' && !paysId) return setErreur('Choisissez le pays de destination.');
+    if (zone === 'etranger' && !pays.trim()) return setErreur('Indiquez le pays de destination.');
     if (!form.reportValidity()) return;
     if (simulation.isError) return setErreur(simulation.error.message);
     setConfirmation(definitif ? 'definitif' : 'brouillon');
@@ -302,18 +310,19 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
                 </div>
                 <Libelle texte="Mode de règlement" requis>
                   <select className={champ} value={modeReglement} onChange={(e) => setModeReglement(e.target.value as ModeReglement)}>
-                    <option value="virement">Virement</option>
-                    <option value="cheque">Chèque</option>
+                    {Object.entries(LIBELLE_REGLEMENT).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                   </select>
                 </Libelle>
               </div>
 
               {zone === 'etranger' && (
                 <Libelle texte="Pays de destination" requis>
-                  <select className={champ} required value={paysId} onChange={(e) => setPaysId(e.target.value)}>
-                    <option value="">— Choisir un pays —</option>
-                    {referentiels.pays.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
-                  </select>
+                  {/* Texte libre ; la liste ne fait que proposer des noms déjà connus */}
+                  <input className={champ} required minLength={2} maxLength={100} list="liste-pays" value={pays}
+                    onChange={(e) => setPays(e.target.value)} placeholder="ex : France, Sénégal, Mauritanie…" autoComplete="off" />
+                  <datalist id="liste-pays">
+                    {referentiels.pays.map((p) => <option key={p.id} value={p.nom} />)}
+                  </datalist>
                 </Libelle>
               )}
 
@@ -378,18 +387,18 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
                       <Libelle texte="Destination / étape" requis>
                         <input className={champ} required minLength={2} maxLength={120} value={e.destination} onChange={(ev) => maj(e.cle, 'destination', ev.target.value)} placeholder="ex : Tanger" />
                       </Libelle>
-                      <Libelle texte="Départ (date et heure)" requis>
-                        <div className="flex gap-1">
-                          <input type="date" required className={champ} value={e.departDate} onChange={(ev) => maj(e.cle, 'departDate', ev.target.value)} />
-                          <select className={`${champ} w-24 shrink-0 font-mono`} value={e.departHeure} onChange={(ev) => maj(e.cle, 'departHeure', ev.target.value)} aria-label="Heure de départ">
+                      <Libelle texte="Départ (date et heure)" requis className="lg:col-span-2">
+                        <div className="flex gap-1.5">
+                          <input type="date" required className={champDate} value={e.departDate} onChange={(ev) => maj(e.cle, 'departDate', ev.target.value)} aria-label="Date de départ" />
+                          <select className={champHeure} value={e.departHeure} onChange={(ev) => maj(e.cle, 'departHeure', ev.target.value)} aria-label="Heure de départ">
                             {HEURES.map((h) => <option key={h}>{h}</option>)}
                           </select>
                         </div>
                       </Libelle>
-                      <Libelle texte="Retour (date et heure)" requis>
-                        <div className="flex gap-1">
-                          <input type="date" required min={e.departDate} className={champ} value={e.retourDate} onChange={(ev) => maj(e.cle, 'retourDate', ev.target.value)} />
-                          <select className={`${champ} w-24 shrink-0 font-mono`} value={e.retourHeure} onChange={(ev) => maj(e.cle, 'retourHeure', ev.target.value)} aria-label="Heure de retour">
+                      <Libelle texte="Retour (date et heure)" requis className="lg:col-span-2">
+                        <div className="flex gap-1.5">
+                          <input type="date" required min={e.departDate} className={champDate} value={e.retourDate} onChange={(ev) => maj(e.cle, 'retourDate', ev.target.value)} aria-label="Date de retour" />
+                          <select className={champHeure} value={e.retourHeure} onChange={(ev) => maj(e.cle, 'retourHeure', ev.target.value)} aria-label="Heure de retour">
                             {HEURES.map((h) => <option key={h}>{h}</option>)}
                           </select>
                         </div>

@@ -505,3 +505,40 @@ describe('Journal d’audit', () => {
     await sessions.admin.post('/api/journal').set(H).send({}).expect(404);
   });
 });
+
+describe('Modes de règlement', () => {
+  it('accepte les espèces, refuse un mode inconnu', async () => {
+    const corps = ordre(ids.agentB, [{ departLe: '2026-08-03T05:00', retourLe: '2026-08-03T21:00' }]);
+    const r = await sessions.respAdmin.post('/api/ordres-mission').set(H).send({ ...corps, modeReglement: 'especes' }).expect(201);
+    expect(r.body.modeReglement).toBe('especes');
+    await sessions.respAdmin.post('/api/ordres-mission').set(H).send({ ...corps, modeReglement: 'carte' }).expect(400);
+  });
+});
+
+describe('Pays de destination (texte libre)', () => {
+  const etranger = () => ({
+    ...ordre(ids.agentB, [{ departLe: '2026-09-07T08:00', retourLe: '2026-09-09T22:00' }]),
+    zone: 'etranger',
+  });
+
+  it('obligatoire pour une mission à l’étranger', async () => {
+    const r = await sessions.respAdmin.post('/api/ordres-mission').set(H).send(etranger()).expect(400);
+    expect(r.body.message).toContain('pays');
+  });
+
+  it('accepte un pays hors de la liste de suggestions, et le retrouve par la recherche', async () => {
+    const r = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send({ ...etranger(), paysDestination: '  Mauritanie  ' }).expect(201);
+    expect(r.body.pays).toBe('Mauritanie');
+    expect(r.body.totalNet).toBe('2700.00'); // 3 jours × 900 DH (Échelle 10, étranger)
+
+    const liste = await sessions.respAdmin.get(`/api/ordres-mission?q=Mauritanie&juridictionId=${ids.b}`).expect(200);
+    expect(liste.body.elements.map((o: { uid: string }) => o.uid)).toContain(r.body.uid);
+  });
+
+  it('pas de pays enregistré pour une mission à l’intérieur', async () => {
+    const r = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send({ ...ordre(ids.agentB, [{ departLe: '2026-09-14T05:00', retourLe: '2026-09-14T21:00' }]), paysDestination: 'France' }).expect(201);
+    expect(r.body.pays).toBeNull();
+  });
+});

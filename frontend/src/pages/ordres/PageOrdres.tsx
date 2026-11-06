@@ -4,7 +4,6 @@ import {
   Car,
   ChevronLeft,
   ChevronRight,
-  Eye,
   FileText,
   FileX,
   Globe2,
@@ -185,7 +184,7 @@ export default function PageOrdres() {
                   <th className="px-4 py-3">Itinéraire & dates</th>
                   <th className="px-4 py-3">Taux / jours</th>
                   <th className="px-4 py-3 text-right">Montant net</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3 text-right">Documents</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -239,7 +238,10 @@ function Ligne({ o, onOuvrir, peutImprimer }: { o: OrdreMission; onOuvrir: () =>
   return (
     <tr className="cursor-pointer align-top hover:bg-slate-50" onClick={onOuvrir}>
       <td className="px-4 py-3">
-        <p className="font-mono font-bold text-slate-900">{o.numero ?? <span className="text-slate-400 italic">Non numéroté</span>}</p>
+        {/* Le numéro est un vrai lien : ouvrir l'ordre au clavier (Tab + Entrée) ou dans un nouvel onglet */}
+        <Link to={`/ordres/${o.uid}`} onClick={(e) => e.stopPropagation()} className="font-mono font-bold text-slate-900 hover:text-cdc-700 hover:underline">
+          {o.numero ?? <span className="font-sans font-normal text-slate-400 italic">Brouillon (non numéroté)</span>}
+        </Link>
         <div className="mt-1"><BadgeStatut statut={o.statut} /></div>
         <p className="mt-1 text-xs text-slate-500">{o.juridiction.code} • OM du {dateFr(o.dateOrdre)}</p>
       </td>
@@ -251,7 +253,7 @@ function Ligne({ o, onOuvrir, peutImprimer }: { o: OrdreMission; onOuvrir: () =>
       <td className="px-4 py-3">
         <p className="flex items-center gap-1 font-medium text-slate-800">
           {o.zone === 'etranger' ? <Globe2 className="h-4 w-4 text-sky-600" /> : <MapPin className="h-4 w-4 text-cdc-600" />}
-          {destinations}{o.pays && ` (${o.pays.nom})`}
+          {destinations}{o.pays && ` (${o.pays})`}
         </p>
         {premier && (
           <p className="font-mono text-xs text-slate-600">Du {dateFr(premier.departLe)}<br />Au {dateFr(dernier.retourLe)}</p>
@@ -279,10 +281,6 @@ function Ligne({ o, onOuvrir, peutImprimer }: { o: OrdreMission; onOuvrir: () =>
       </td>
       <td className="px-4 py-3 text-right">
         <div className="inline-flex flex-col items-stretch gap-1">
-          <Link to={`/ordres/${o.uid}`} onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
-            <Eye className="h-3.5 w-3.5" /> Ouvrir
-          </Link>
           {peutImprimer && o.statut !== 'brouillon' && (
             <>
               <Link to={`/ordres/${o.uid}/imprimer/ordre-mission`} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}

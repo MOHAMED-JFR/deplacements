@@ -16,7 +16,7 @@ import {
 
 export const ZONES = ['interieur', 'etranger'] as const;
 export const STATUTS = ['brouillon', 'enregistre', 'vise', 'regle'] as const;
-export const MODES_REGLEMENT = ['virement', 'cheque'] as const;
+export const MODES_REGLEMENT = ['especes', 'virement', 'cheque'] as const;
 export const MOYENS_TRANSPORT = [
   'voiture_service', 'vehicule_personnel', 'train', 'avion', 'autocar', 'autre',
 ] as const;
@@ -93,9 +93,12 @@ export class OrdreDto {
   @IsIn(ZONES)
   zone: (typeof ZONES)[number];
 
+  /** Pays de destination (missions à l'étranger), texte libre */
+  @texte()
   @IsOptional()
-  @IsInt()
-  paysId?: number | null;
+  @IsString()
+  @Length(2, 100, { message: 'Le pays doit contenir entre 2 et 100 caractères.' })
+  paysDestination?: string | null;
 
   @texte()
   @IsString({ message: "L'objet de la mission est obligatoire." })

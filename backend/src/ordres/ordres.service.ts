@@ -28,7 +28,6 @@ const INCLUSION = {
   },
   grade: { select: { id: true, libelle: true, corps: true } },
   juridiction: { select: { id: true, code: true, nom: true, ville: true } },
-  pays: { select: { id: true, nom: true } },
   deplacements: { orderBy: { numeroEtape: 'asc' } },
   creePar: { select: { nomComplet: true } },
   enregistrePar: { select: { nomComplet: true } },
@@ -61,6 +60,7 @@ export class OrdresService {
                 { numero: { contains: f.q } },
                 { numeroTracabilite: { contains: f.q } },
                 { objet: { contains: f.q } },
+                { paysDestination: { contains: f.q } },
                 { fonctionnaire: { nom: { contains: f.q } } },
                 { fonctionnaire: { prenom: { contains: f.q } } },
                 { fonctionnaire: { ppr: { contains: f.q } } },
@@ -167,7 +167,7 @@ export class OrdresService {
   async creer(u: UtilisateurConnecte, dto: OrdreDto, enregistrer: boolean, req: Request) {
     const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
     const calcul = this.calculer(dto.zone, bareme, dto.etapes);
-    await this.verifierPays(dto);
+    this.verifierPays(dto);
 
     const uid = await this.prisma.$transaction(async (tx) => {
       const o = await tx.ordreMission.create({
@@ -178,7 +178,7 @@ export class OrdresService {
           gradeId: agent.gradeId,
           dateOrdre: dateVersBase(dto.dateOrdre),
           zone: dto.zone,
-          paysId: dto.zone === 'etranger' ? dto.paysId : null,
+          paysDestination: dto.zone === 'etranger' ? dto.paysDestination : null,
           objet: dto.objet,
           modeReglement: dto.modeReglement,
           creeParId: u.id,
@@ -211,7 +211,7 @@ export class OrdresService {
     }
     const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
     const calcul = this.calculer(dto.zone, bareme, dto.etapes);
-    await this.verifierPays(dto);
+    this.verifierPays(dto);
 
     await this.prisma.$transaction(async (tx) => {
       const maj = await tx.ordreMission.updateMany({
@@ -223,7 +223,7 @@ export class OrdresService {
           gradeId: agent.gradeId,
           dateOrdre: dateVersBase(dto.dateOrdre),
           zone: dto.zone,
-          paysId: dto.zone === 'etranger' ? dto.paysId : null,
+          paysDestination: dto.zone === 'etranger' ? dto.paysDestination : null,
           objet: dto.objet,
           modeReglement: dto.modeReglement,
           ...this.totaux(calcul),
@@ -406,11 +406,9 @@ export class OrdresService {
     });
   }
 
-  private async verifierPays(dto: OrdreDto) {
-    if (dto.zone !== 'etranger') return;
-    if (!dto.paysId) throw new BadRequestException('Choisissez le pays de destination.');
-    if (!(await this.prisma.pays.findUnique({ where: { id: dto.paysId } }))) {
-      throw new BadRequestException('Pays introuvable.');
+  private verifierPays(dto: OrdreDto) {
+    if (dto.zone === 'etranger' && !dto.paysDestination) {
+      throw new BadRequestException('Indiquez le pays de destination.');
     }
   }
 
@@ -463,7 +461,7 @@ export class OrdresService {
       fonctionnaire: { ...o.fonctionnaire, service: o.fonctionnaire.service?.nom ?? null },
       grade: o.grade,
       juridiction: o.juridiction,
-      pays: o.pays,
+      pays: o.paysDestination,
       historique: {
         creePar: o.creePar.nomComplet,
         creeLe: o.createdAt.toISOString(),
