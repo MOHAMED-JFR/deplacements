@@ -1,3 +1,4 @@
+import { SENS, type Sens } from '../commun/tri.js';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -51,6 +52,13 @@ export class EtapeDto extends EtapeCalculDto {
   @IsString({ message: 'La destination est obligatoire.' })
   @Length(2, 120)
   destination: string;
+
+  /** Lieu de retour ; vide = retour au lieu de départ (aller-retour) */
+  @texte()
+  @IsOptional()
+  @IsString()
+  @Length(2, 120)
+  lieuRetour?: string | null;
 
   @IsIn(MOYENS_TRANSPORT, { message: 'Moyen de transport invalide.' })
   moyenTransport: (typeof MOYENS_TRANSPORT)[number];
@@ -130,6 +138,8 @@ export class ImpressionDto {
   document: (typeof DOCUMENTS)[number];
 }
 
+export const TRIS_ORDRES = ['numero', 'agent', 'date', 'montant'] as const;
+
 export class ListeOrdresDto {
   @texte()
   @IsOptional()
@@ -171,4 +181,13 @@ export class ListeOrdresDto {
   @Min(10)
   @Max(100)
   taille: number = 25;
+
+  /** Colonne de tri (clic sur l'en-tête) */
+  @IsOptional()
+  @IsIn(TRIS_ORDRES)
+  tri?: (typeof TRIS_ORDRES)[number];
+
+  @IsOptional()
+  @IsIn(SENS)
+  sens?: Sens;
 }

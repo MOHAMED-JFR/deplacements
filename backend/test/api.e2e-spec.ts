@@ -542,3 +542,72 @@ describe('Pays de destination (texte libre)', () => {
     expect(r.body.pays).toBeNull();
   });
 });
+
+describe('Tri des colonnes', () => {
+  const croissant = (v: number[]) => v.every((x, i) => i === 0 || v[i - 1] <= x);
+  const decroissant = (v: number[]) => v.every((x, i) => i === 0 || v[i - 1] >= x);
+
+  it('ordres de mission : par montant, dans les deux sens, sur toutes les pages', async () => {
+    const asc = await sessions.respAdmin.get(`/api/ordres-mission?juridictionId=${ids.b}&tri=montant&sens=asc&taille=100`).expect(200);
+    const desc = await sessions.respAdmin.get(`/api/ordres-mission?juridictionId=${ids.b}&tri=montant&sens=desc&taille=100`).expect(200);
+    expect(croissant(asc.body.elements.map((o: { totalNet: string }) => Number(o.totalNet)))).toBe(true);
+    expect(decroissant(desc.body.elements.map((o: { totalNet: string }) => Number(o.totalNet)))).toBe(true);
+  });
+
+  it('agents : par PPR décroissant', async () => {
+    const r = await sessions.respAdmin.get(`/api/fonctionnaires?juridictionId=${ids.a}&tri=ppr&sens=desc`).expect(200);
+    expect(decroissant(r.body.elements.map((f: { ppr: string }) => Number(f.ppr)))).toBe(true);
+  });
+
+  it('situation : registre trié par montant net', async () => {
+    const r = await sessions.respAdmin.get(`/api/situation?juridictionId=${ids.b}&tri=net&sens=desc`).expect(200);
+    expect(decroissant(r.body.registre.elements.map((l: { net: string }) => Number(l.net)))).toBe(true);
+  });
+
+  it('journal : par action ; une colonne inconnue est refusée', async () => {
+    const r = await sessions.admin.get('/api/journal?tri=action&sens=asc&taille=50').expect(200);
+    const actions = r.body.elements.map((e: { action: string }) => e.action);
+    expect(actions).toEqual([...actions].sort());
+    await sessions.admin.get('/api/journal?tri=motDePasse').expect(400);
+    await sessions.respAdmin.get('/api/ordres-mission?tri=numero&sens=haut').expect(400);
+  });
+});
+
+/** Règles d'accès aux PDF (vérifiées avant tout rendu : ces tests n'ont pas besoin de Chrome) */
+describe('PDF : droits et refus', () => {
+  it('sans connexion ou sans droit : refusé', async () => {
+    await request(app.getHttpServer()).get('/api/pdf/journal').expect(401);
+    await sessions.respA.get('/api/pdf/journal').expect(403);
+  });
+
+  it('brouillon et document inconnu : page d’erreur lisible, pas de PDF', async () => {
+    const b = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentB, [{ departLe: '2026-10-05T05:00', retourLe: '2026-10-05T21:00' }])).expect(201);
+    const r = await sessions.respAdmin.get(`/api/pdf/ordres/${b.body.uid}/ordre-mission`).expect(409);
+    expect(r.headers['content-type']).toContain('text/html');
+    expect(r.text).toContain('brouillon');
+
+    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle' } });
+    await sessions.respAdmin.get(`/api/pdf/ordres/${o.uid}/inconnu`).expect(404);
+  });
+
+  it('le responsable n’obtient pas le PDF d’une autre juridiction', async () => {
+    const autre = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.b, statut: 'enregistre' } });
+    await sessions.respA.get(`/api/pdf/ordres/${autre.uid}/ordre-mission`).expect(404);
+  });
+});
+
+describe('Lieu de retour de chaque déplacement', () => {
+  it('aller-retour par défaut ; un autre lieu de retour est conservé', async () => {
+    const corps = ordre(ids.agentB, [
+      { departLe: '2026-11-02T05:00', retourLe: '2026-11-02T21:00' },
+      { departLe: '2026-11-04T05:00', retourLe: '2026-11-04T21:00' },
+    ]);
+    corps.etapes[0] = { ...corps.etapes[0], lieuDepart: 'Rabat', destination: 'Fès' };
+    corps.etapes[1] = { ...corps.etapes[1], lieuDepart: 'Casablanca', destination: 'Marrakech', lieuRetour: 'Rabat' } as typeof corps.etapes[number];
+
+    const r = await sessions.respAdmin.post('/api/ordres-mission').set(H).send(corps).expect(201);
+    expect(r.body.deplacements.map((d: { lieuDepart: string; destination: string; lieuRetour: string }) => `${d.lieuDepart}>${d.destination}>${d.lieuRetour}`))
+      .toEqual(['Rabat>Fès>Rabat', 'Casablanca>Marrakech>Rabat']);
+  });
+});

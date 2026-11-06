@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
-  ArrowRight,
   BadgeCheck,
   FileLock2,
   FileText,
@@ -18,10 +17,11 @@ import { useAuth } from '../../auth';
 import BadgeStatut from '../../composants/BadgeStatut';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
 import { useNotifier } from '../../composants/Notifications';
-import { dateFr, dirhams, formaterRib, horodatageFr } from '../../format';
+import { dateFr, dirhams, formaterRib, horodatageFr, itineraire } from '../../format';
 import { useReferentiels } from '../../referentiels';
 import { LIBELLE_REGLEMENT, LIBELLE_TRANSPORT, type OrdreMission } from '../../types';
 import FormulaireOrdre from './FormulaireOrdre';
+import { urlPdfOrdre } from './impression/PageImpression';
 
 type Action = 'enregistrer' | 'viser' | 'regler' | 'supprimer';
 
@@ -180,7 +180,7 @@ export default function PageDetailOrdre() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="flex items-center gap-1.5 font-semibold text-slate-900">
                       <span className="flex h-6 w-6 items-center justify-center rounded-full bg-cdc-800 text-xs text-white">{d.numeroEtape}</span>
-                      {d.lieuDepart} <ArrowRight className="h-4 w-4 text-slate-400" /> {d.destination}
+                      {itineraire(d)}
                     </p>
                     <p className="font-mono font-bold text-slate-900">{dirhams(Number(d.montantSejour) + Number(d.montantAnnexes))} DH</p>
                   </div>
@@ -225,13 +225,13 @@ export default function PageDetailOrdre() {
             ) : (
               <div className="space-y-2">
                 {[
-                  { cle: 'ordre-mission', libelle: 'Ordre de mission', classe: 'border-cdc-100 bg-cdc-50 text-cdc-800 hover:bg-cdc-100' },
-                  { cle: 'etat-sommes-dues', libelle: 'État des sommes dues', classe: 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100' },
+                  { cle: 'ordre-mission' as const, libelle: 'Ordre de mission', classe: 'border-cdc-100 bg-cdc-50 text-cdc-800 hover:bg-cdc-100' },
+                  { cle: 'etat-sommes-dues' as const, libelle: 'État des sommes dues', classe: 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100' },
                 ].map((d) => (
-                  <Link key={d.cle} to={`/ordres/${o.uid}/imprimer/${d.cle}`} target="_blank" rel="noopener"
+                  <a key={d.cle} href={urlPdfOrdre(o.uid, d.cle)} target="_blank" rel="noopener"
                     className={`flex w-full items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-semibold ${d.classe}`}>
                     <FileText className="h-4 w-4" /> {d.libelle} <span className="ml-auto text-xs font-normal">PDF / imprimer</span>
-                  </Link>
+                  </a>
                 ))}
               </div>
             )}

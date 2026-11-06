@@ -1,3 +1,4 @@
+import { SENS, type Sens } from '../commun/tri.js';
 import { Transform, Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 
@@ -61,6 +62,8 @@ export class FonctionnaireDto {
   rib?: string | null;
 }
 
+export const TRIS_FONCTIONNAIRES = ['nom', 'ppr', 'cin', 'grade', 'juridiction', 'service'] as const;
+
 export class ListeFonctionnairesDto {
   @texte()
   @IsOptional()
@@ -89,4 +92,13 @@ export class ListeFonctionnairesDto {
   @Min(1)
   @Max(100)
   taille: number = 24;
+
+  /** Colonne de tri (clic sur l'en-tête) */
+  @IsOptional()
+  @IsIn(TRIS_FONCTIONNAIRES)
+  tri?: (typeof TRIS_FONCTIONNAIRES)[number];
+
+  @IsOptional()
+  @IsIn(SENS)
+  sens?: Sens;
 }

@@ -44,6 +44,7 @@ npm run dev                 # serveur (port 3000) + écrans (http://localhost:51
 - **Connexion, droits** : `backend/src/auth/` — sessions stockées en base via Prisma : `backend/src/session.ts`
 - **Situation et export Excel** : `backend/src/situation/`
 - **Documents imprimables (OM, état des sommes dues)** : `frontend/src/pages/ordres/impression/`
+- **PDF** : `backend/src/pdf/` — le serveur ouvre la page A4 avec Chrome (ou Edge) sans écran, avec la session de l'utilisateur, et renvoie le PDF (affiché dans le lecteur PDF du navigateur)
 - **Données de départ (barème, grades, juridictions)** : `backend/prisma/seed.ts`
 
 ## Logo officiel
@@ -76,3 +77,4 @@ Fichiers dans `frontend/public/`, tirés du logo publié sur courdescomptes.ma (
 - `NODE_ENV=production`, `SESSION_SECRET` long et aléatoire, compte MySQL dédié (pas `root`).
 - Servir en HTTPS derrière Nginx ou IIS (le serveur écoute seulement sur 127.0.0.1).
 - Sauvegarde quotidienne de la base MySQL, avec un test de restauration régulier.
+- **Google Chrome installé sur le serveur** pour les PDF (Edge en secours ; sur certains postes Edge ne démarre pas en mode sans écran). Chemin forcé possible avec `NAVIGATEUR_PDF`.

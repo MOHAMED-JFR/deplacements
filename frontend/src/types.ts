@@ -81,6 +81,8 @@ export interface Deplacement {
   numeroEtape: number;
   lieuDepart: string;
   destination: string;
+  /** Égal au lieu de départ pour un aller-retour */
+  lieuRetour: string;
   departLe: string; // AAAA-MM-JJTHH:mm
   retourLe: string;
   moyenTransport: MoyenTransport;

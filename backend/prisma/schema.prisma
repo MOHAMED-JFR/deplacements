@@ -323,6 +323,8 @@ model Deplacement {
   ordreMissionId   Int            @map("ordre_mission_id")
   numeroEtape      Int            @map("numero_etape") @db.SmallInt
   lieuDepart       String         @map("lieu_depart") @db.VarChar(120)
+  /// Lieu de retour (par défaut le lieu de départ : déplacement aller-retour)
+  lieuRetour       String         @map("lieu_retour") @db.VarChar(120)
   destination      String         @db.VarChar(120)
   /// Heures au pas de 15 minutes
   departLe         DateTime       @map("depart_le")

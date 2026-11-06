@@ -56,4 +56,14 @@ body {
   .eviter-coupure {
     break-inside: avoid;
   }
+  /* Tableaux larges (situation, journal) : pas de défilement à l'impression, ils s'adaptent à la page */
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
+  table {
+    min-width: 0 !important;
+  }
+  thead {
+    display: table-header-group; /* en-tête répété sur chaque page */
+  }
 }

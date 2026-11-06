@@ -20,10 +20,11 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../api';
+import { avecTri, EnTeteTri, useTri } from '../../composants/EnTeteTri';
 import Fenetre from '../../composants/Fenetre';
 import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dateFr, horodatageFr } from '../../format';
-import { useDiffere } from '../../hooks';
+import { modePdf, parametresUrl, useDiffere, useSignalPdf } from '../../hooks';
 
 type Categorie = 'missions' | 'personnel' | 'sessions' | 'securite';
 
@@ -94,19 +95,24 @@ function Badge({ categorie }: { categorie: Categorie }) {
 
 export default function PageJournal() {
   const notifier = useNotifier();
-  const [recherche, setRecherche] = useState('');
-  const [categorie, setCategorie] = useState<Categorie | ''>('');
-  const [entite, setEntite] = useState('');
-  const [role, setRole] = useState('');
-  const [du, setDu] = useState('');
-  const [au, setAu] = useState('');
+  // Filtres de départ lus dans l'adresse (PDF ouvert avec les filtres choisis)
+  const [url] = useState(parametresUrl);
+  const pdf = modePdf();
+  const [recherche, setRecherche] = useState(url.get('q') ?? '');
+  const [categorie, setCategorie] = useState<Categorie | ''>((url.get('categorie') as Categorie | null) ?? '');
+  const [entite, setEntite] = useState(url.get('entite') ?? '');
+  const [role, setRole] = useState(url.get('role') ?? '');
+  const [du, setDu] = useState(url.get('du') ?? '');
+  const [au, setAu] = useState(url.get('au') ?? '');
+  type CleTri = 'date' | 'utilisateur' | 'action' | 'ip';
+  const { tri, basculer } = useTri<CleTri>({ cle: (url.get('tri') as CleTri | null) ?? 'date', sens: url.get('sens') === 'asc' ? 'asc' : 'desc' });
   const [page, setPage] = useState(1);
   const [taille, setTaille] = useState(25);
   const [inspecte, setInspecte] = useState<Entree | null>(null);
   const [export_, setExport] = useState(false);
 
   const q = useDiffere(recherche.trim());
-  useEffect(() => setPage(1), [q, categorie, entite, role, du, au, taille]);
+  useEffect(() => setPage(1), [q, categorie, entite, role, du, au, taille, tri.cle, tri.sens]);
 
   const filtres = new URLSearchParams();
   if (q) filtres.set('q', q);
@@ -115,15 +121,19 @@ export default function PageJournal() {
   if (role) filtres.set('role', role);
   if (du) filtres.set('du', du);
   if (au) filtres.set('au', au);
+  avecTri(filtres, tri); // le PDF et l'export CSV suivent le même ordre
   const avecPage = new URLSearchParams(filtres);
   avecPage.set('page', String(page));
-  avecPage.set('taille', String(taille));
+  // PDF : les 1000 événements les plus récents sur une seule demande
+  avecPage.set('taille', String(pdf ? 1000 : taille));
 
   const { data, isPending, isFetching, isError, error } = useQuery({
     queryKey: ['journal', avecPage.toString()],
     queryFn: () => api.get<Resultat>(`/journal?${avecPage}`),
     placeholderData: keepPreviousData,
   });
+
+  useSignalPdf(Boolean(data) && !isFetching, isError ? error.message : null);
 
   const actifs = Boolean(recherche || categorie || entite || role || du || au);
   const nbPages = data ? Math.max(1, Math.ceil(data.total / data.taille)) : 1;
@@ -170,13 +180,19 @@ export default function PageJournal() {
             Traçabilité des opérations : connexions, créations, modifications de barème, visas, règlements, suppressions, exports.
           </p>
           <p className="mt-1 flex items-center gap-1 text-xs font-medium text-slate-600"><Lock className="h-3.5 w-3.5" /> Journal en ajout seul : aucune entrée ne peut être modifiée ni supprimée depuis l’application.</p>
+          {data && (
+            <p className="mt-1 hidden text-xs text-slate-600 print:block">
+              Édité le {new Date().toLocaleString('fr-FR')} • {data.total} événement(s) selon les filtres
+              {data.total > data.elements.length && ` — les ${data.elements.length} plus récents figurent ci-dessous`}
+            </p>
+          )}
         </div>
         <div className="no-print flex flex-col gap-2 sm:flex-row">
           <button type="button" onClick={exporter} disabled={export_ || !data}
             className="flex items-center justify-center gap-2 rounded-lg bg-cdc-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-cdc-800 disabled:opacity-60">
             {export_ ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />} Exporter CSV
           </button>
-          <button type="button" onClick={() => window.print()} disabled={!data}
+          <button type="button" onClick={() => window.open(`/api/pdf/journal?${filtres}`, '_blank', 'noopener')} disabled={!data}
             className="flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60">
             <Printer className="h-4 w-4" /> Imprimer
           </button>
@@ -265,12 +281,12 @@ export default function PageJournal() {
               <table className="w-full min-w-[960px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
                   <tr>
-                    <th className="px-4 py-2.5">Horodatage</th>
-                    <th className="px-4 py-2.5">Utilisateur & rôle</th>
+                    <EnTeteTri cle="date" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-2.5">Horodatage</EnTeteTri>
+                    <EnTeteTri cle="utilisateur" tri={tri} onTri={basculer} className="px-4 py-2.5">Utilisateur & rôle</EnTeteTri>
                     <th className="px-4 py-2.5">Nature</th>
-                    <th className="px-4 py-2.5">Action</th>
+                    <EnTeteTri cle="action" tri={tri} onTri={basculer} className="px-4 py-2.5">Action</EnTeteTri>
                     <th className="px-4 py-2.5">Détails</th>
-                    <th className="px-4 py-2.5">Adresse IP</th>
+                    <EnTeteTri cle="ip" tri={tri} onTri={basculer} className="px-4 py-2.5">Adresse IP</EnTeteTri>
                     <th className="no-print px-4 py-2.5 text-right">Inspecter</th>
                   </tr>
                 </thead>

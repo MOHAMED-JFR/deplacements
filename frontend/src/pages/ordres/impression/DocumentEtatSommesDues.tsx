@@ -1,4 +1,4 @@
-import { dateFr, dirhams, dirhamsComptable, formaterRib, horodatageFr } from '../../../format';
+import { dateFr, dirhams, dirhamsComptable, formaterRib, horodatageFr, itineraire } from '../../../format';
 import { LIBELLE_REGLEMENT, type OrdreMission } from '../../../types';
 import { CadreSignature, EnTeteOfficiel, Ligne, PiedDocument, TitreDocument } from './ElementsDocument';
 
@@ -51,7 +51,7 @@ export default function DocumentEtatSommesDues({ o, imprimePar }: { o: OrdreMiss
           {o.deplacements.map((d) => (
             <tr key={d.numeroEtape}>
               <td className={`${cellule} text-center`}>{d.numeroEtape}</td>
-              <td className={cellule}>{d.lieuDepart} → {d.destination}</td>
+              <td className={cellule}>{itineraire(d)}</td>
               <td className={`${cellule} font-mono whitespace-nowrap`}>{dateFr(d.departLe)}</td>
               <td className={`${cellule} font-mono whitespace-nowrap`}>{dateFr(d.retourLe)}</td>
               <td className={`${cellule} text-center`}>{parTaux ? d.nbTaux : d.nbJours}</td>

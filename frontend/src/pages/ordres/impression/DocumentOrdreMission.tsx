@@ -1,4 +1,4 @@
-import { dateFr } from '../../../format';
+import { dateFr, itineraire } from '../../../format';
 import { LIBELLE_TRANSPORT, type OrdreMission } from '../../../types';
 import { CadreSignature, EnTeteOfficiel, Ligne, PiedDocument, TitreDocument } from './ElementsDocument';
 
@@ -49,7 +49,7 @@ export default function DocumentOrdreMission({ o, imprimePar }: { o: OrdreMissio
         <thead className="bg-slate-100">
           <tr>
             <th className={`${cellule} w-8 text-center`}>N°</th>
-            <th className={cellule}>Départ → Destination</th>
+            <th className={cellule}>Itinéraire (aller-retour)</th>
             <th className={cellule}>Date et heure de départ</th>
             <th className={cellule}>Date et heure de retour</th>
             <th className={cellule}>Moyen de transport</th>
@@ -59,7 +59,7 @@ export default function DocumentOrdreMission({ o, imprimePar }: { o: OrdreMissio
           {o.deplacements.map((d) => (
             <tr key={d.numeroEtape}>
               <td className={`${cellule} text-center`}>{d.numeroEtape}</td>
-              <td className={cellule}>{d.lieuDepart} → {d.destination}{d.objet && <span className="block text-[10px] text-slate-500">{d.objet}</span>}</td>
+              <td className={cellule}>{itineraire(d)}{d.objet && <span className="block text-[10px] text-slate-500">{d.objet}</span>}</td>
               <td className={`${cellule} font-mono`}>{dateFr(d.departLe)}</td>
               <td className={`${cellule} font-mono`}>{dateFr(d.retourLe)}</td>
               <td className={cellule}>{LIBELLE_TRANSPORT[d.moyenTransport]}{d.immatriculation && <span className="block font-mono text-[10px]">{d.immatriculation}</span>}</td>

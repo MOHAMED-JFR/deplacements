@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
+import { avecTri, EnTeteTri, useTri } from '../../composants/EnTeteTri';
 import { useNotifier } from '../../composants/Notifications';
 import { formaterRib, libelleBareme } from '../../format';
 import { useDiffere } from '../../hooks';
@@ -45,6 +46,8 @@ function BadgeCorps({ corps }: { corps: Corps }) {
 
 export default function PageFonctionnaires() {
   const { peut, utilisateur } = useAuth();
+  type CleTri = 'nom' | 'ppr' | 'cin' | 'grade' | 'juridiction' | 'service';
+  const { tri, basculer, definir } = useTri<CleTri>({ cle: 'nom', sens: 'asc' });
   const notifier = useNotifier();
   const client = useQueryClient();
   const { data: referentiels } = useReferentiels();
@@ -61,9 +64,9 @@ export default function PageFonctionnaires() {
   const q = useDiffere(recherche.trim());
 
   // Revenir à la page 1 quand un filtre change
-  useEffect(() => setPage(1), [q, corps, juridictionId, taille]);
+  useEffect(() => setPage(1), [q, corps, juridictionId, taille, tri.cle, tri.sens]);
 
-  const params = new URLSearchParams({ page: String(page), taille: String(taille) });
+  const params = avecTri(new URLSearchParams({ page: String(page), taille: String(taille) }), tri);
   if (q) params.set('q', q);
   if (corps) params.set('corps', corps);
   if (juridictionId) params.set('juridictionId', juridictionId);
@@ -175,6 +178,18 @@ export default function PageFonctionnaires() {
               <Table2 className="h-4 w-4" />
             </button>
           </div>
+          {vue === 'cartes' && (
+            <select value={`${tri.cle}:${tri.sens}`} aria-label="Trier par"
+              onChange={(e) => { const [c, sens] = e.target.value.split(':'); definir(c as CleTri, sens as 'asc' | 'desc'); }}
+              className="rounded-lg border border-slate-300 px-2 py-2 text-sm">
+              <option value="nom:asc">Trier : nom (A → Z)</option>
+              <option value="nom:desc">Trier : nom (Z → A)</option>
+              <option value="ppr:asc">Trier : PPR</option>
+              <option value="grade:asc">Trier : grade</option>
+              <option value="juridiction:asc">Trier : juridiction</option>
+              <option value="service:asc">Trier : chambre / section</option>
+            </select>
+          )}
           <select value={taille} onChange={(e) => setTaille(Number(e.target.value))}
             className="rounded-lg border border-slate-300 px-2 py-2 text-sm" aria-label="Nombre par page">
             {[12, 24, 48, 96].map((n) => <option key={n} value={n}>{n} / page</option>)}
@@ -241,12 +256,12 @@ export default function PageFonctionnaires() {
               <table className="w-full min-w-[900px] text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
                   <tr>
-                    <th className="px-4 py-3">Nom & prénom</th>
-                    <th className="px-4 py-3">PPR</th>
-                    <th className="px-4 py-3">CIN</th>
-                    <th className="px-4 py-3">Grade</th>
-                    <th className="px-4 py-3">Juridiction</th>
-                    <th className="px-4 py-3">Chambre / section</th>
+                    <EnTeteTri cle="nom" tri={tri} onTri={basculer} className="px-4 py-3">Nom & prénom</EnTeteTri>
+                    <EnTeteTri cle="ppr" tri={tri} onTri={basculer} className="px-4 py-3">PPR</EnTeteTri>
+                    <EnTeteTri cle="cin" tri={tri} onTri={basculer} className="px-4 py-3">CIN</EnTeteTri>
+                    <EnTeteTri cle="grade" tri={tri} onTri={basculer} className="px-4 py-3">Grade</EnTeteTri>
+                    <EnTeteTri cle="juridiction" tri={tri} onTri={basculer} className="px-4 py-3">Juridiction</EnTeteTri>
+                    <EnTeteTri cle="service" tri={tri} onTri={basculer} className="px-4 py-3">Chambre / section</EnTeteTri>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>

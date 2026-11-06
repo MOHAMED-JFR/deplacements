@@ -43,3 +43,10 @@ export function aujourdhui(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+
+/** « Rabat → Fès et retour », ou « Rabat → Fès → Meknès » si le retour se fait ailleurs */
+export function itineraire(d: { lieuDepart: string; destination: string; lieuRetour: string }): string {
+  return d.lieuRetour && d.lieuRetour !== d.lieuDepart
+    ? `${d.lieuDepart} → ${d.destination} → ${d.lieuRetour}`
+    : `${d.lieuDepart} → ${d.destination} et retour`;
+}

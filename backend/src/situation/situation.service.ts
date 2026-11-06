@@ -3,7 +3,8 @@ import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { enCentimes, enDirhams } from '../indemnites/montants.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { SituationDto } from './situation.dto.js';
+import { comparer } from '../commun/tri.js';
+import type { SituationDto, TRIS_SITUATION } from './situation.dto.js';
 
 const SELECTION = {
   id: true,
@@ -63,6 +64,19 @@ interface Cumul {
   regle: number;
   enCours: number;
 }
+
+/** Valeur utilisée pour trier chaque colonne du registre */
+const VALEUR_TRI: Record<(typeof TRIS_SITUATION)[number], (l: LigneSituation) => string | number> = {
+  numero: (l) => l.numero,
+  periode: (l) => l.debut,
+  agent: (l) => l.agent,
+  juridiction: (l) => l.juridiction,
+  destination: (l) => l.destinations,
+  jours: (l) => l.nbJours,
+  sejour: (l) => Number(l.sejour),
+  annexes: (l) => Number(l.annexes),
+  net: (l) => Number(l.net),
+};
 
 const cumulVide = (): Cumul => ({ nbMissions: 0, nbJours: 0, nbTaux: 0, net: 0, regle: 0, enCours: 0 });
 const versHeure = (d: Date) => d.toISOString().slice(0, 16);
@@ -128,7 +142,10 @@ export class SituationService {
       orderBy: [{ dateOrdre: 'desc' }, { id: 'desc' }],
       take: 50_000,
     });
-    return ordres.map(versLigne);
+    const lignes = ordres.map(versLigne);
+    if (!f.tri) return lignes; // par défaut : ordres les plus récents d'abord
+    const valeur = VALEUR_TRI[f.tri];
+    return lignes.sort((a, b) => comparer(valeur(a), valeur(b), f.sens ?? 'asc'));
   }
 
   async situation(u: UtilisateurConnecte, f: SituationDto) {

@@ -1,30 +1,31 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, LoaderCircle, Printer } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeft, FileText, LoaderCircle } from 'lucide-react';
+import { useEffect } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../../../api';
 import { useAuth } from '../../../auth';
-import { useNotifier } from '../../../composants/Notifications';
+import { useSignalPdf } from '../../../hooks';
 import type { OrdreMission } from '../../../types';
 import DocumentEtatSommesDues from './DocumentEtatSommesDues';
 import DocumentOrdreMission from './DocumentOrdreMission';
 
 const DOCUMENTS = {
-  'ordre-mission': { api: 'ordre_mission', titre: 'Ordre de mission', fichier: 'Ordre_mission' },
-  'etat-sommes-dues': { api: 'etat_sommes_dues', titre: 'État des sommes dues', fichier: 'Etat_sommes_dues' },
+  'ordre-mission': { fichier: 'Ordre_mission' },
+  'etat-sommes-dues': { fichier: 'Etat_sommes_dues' },
 } as const;
 
 type CleDocument = keyof typeof DOCUMENTS;
 
+/** Adresse du PDF d'un document officiel (ouvert dans le lecteur PDF du navigateur) */
+export const urlPdfOrdre = (uid: string, document: CleDocument) => `/api/pdf/ordres/${uid}/${document}`;
+
 /**
- * Page A4 prête à imprimer. Le bouton ouvre la fenêtre d'impression du navigateur,
- * où l'on peut imprimer ou choisir « Enregistrer au format PDF ».
+ * Page A4 d'un document officiel. Le serveur la transforme en PDF (?pdf=1) ;
+ * ouverte directement, son bouton ouvre ce PDF.
  */
 export default function PageImpression() {
   const { uid = '', document: cle = '' } = useParams();
   const { utilisateur } = useAuth();
-  const notifier = useNotifier();
-  const [envoi, setEnvoi] = useState(false);
   const doc = DOCUMENTS[cle as CleDocument];
 
   const { data: o, isPending, isError, error } = useQuery({
@@ -33,7 +34,11 @@ export default function PageImpression() {
     retry: false,
   });
 
-  // Le titre de la page devient le nom proposé pour le fichier PDF
+  useSignalPdf(
+    Boolean(doc && o && o.statut !== 'brouillon'),
+    !doc ? 'Document inconnu.' : isError ? error.message : o?.statut === 'brouillon' ? 'Un brouillon ne peut pas être imprimé.' : null,
+  );
+
   useEffect(() => {
     if (!o?.numero || !doc) return;
     const avant = document.title;
@@ -42,18 +47,6 @@ export default function PageImpression() {
       document.title = avant;
     };
   }, [o, doc]);
-
-  async function imprimer() {
-    setEnvoi(true);
-    try {
-      await api.post(`/ordres-mission/${uid}/impression`, { document: doc.api });
-      window.print();
-    } catch (e) {
-      notifier('erreur', e instanceof Error ? e.message : 'Impression impossible.');
-    } finally {
-      setEnvoi(false);
-    }
-  }
 
   const retour = (
     <Link to={`/ordres/${uid}`} className="flex items-center gap-1 text-sm text-slate-600 hover:text-cdc-700">
@@ -75,23 +68,19 @@ export default function PageImpression() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-200 pb-10">
+    <div className="min-h-screen bg-slate-200 pb-10 print:bg-white print:pb-0">
       <div className="no-print sticky top-0 z-10 border-b border-slate-300 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-[210mm] flex-wrap items-center justify-between gap-3 px-4 py-3">
           {retour}
-          <div className="flex items-center gap-3">
-            <span className="hidden text-xs text-slate-500 sm:inline">Pour un PDF : choisir « Enregistrer au format PDF » comme imprimante.</span>
-            <button type="button" onClick={imprimer} disabled={envoi}
-              className="flex items-center gap-2 rounded-lg bg-cdc-700 px-4 py-2 text-sm font-semibold text-white hover:bg-cdc-800 disabled:opacity-60">
-              {envoi ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
-              Imprimer / PDF
-            </button>
-          </div>
+          <a href={urlPdfOrdre(uid, cle as CleDocument)} target="_blank" rel="noopener"
+            className="flex items-center gap-2 rounded-lg bg-cdc-700 px-4 py-2 text-sm font-semibold text-white hover:bg-cdc-800">
+            <FileText className="h-4 w-4" /> Ouvrir le PDF
+          </a>
         </div>
       </div>
 
       {/* Feuille A4 : défilable horizontalement sur petit écran */}
-      <div className="overflow-x-auto px-2 sm:px-4">
+      <div className="overflow-x-auto px-2 sm:px-4 print:p-0">
         <div className="feuille-a4 mx-auto mt-6 w-[210mm] min-h-[297mm] bg-white p-[14mm] text-slate-900 shadow-lg">
           {cle === 'ordre-mission' ? (
             <DocumentOrdreMission o={o} imprimePar={utilisateur?.nomComplet ?? ''} />

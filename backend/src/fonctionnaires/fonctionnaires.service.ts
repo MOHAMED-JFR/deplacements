@@ -4,7 +4,8 @@ import { AuditService } from '../audit/audit.service.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { FonctionnaireDto, ListeFonctionnairesDto } from './fonctionnaire.dto.js';
+import type { Sens } from '../commun/tri.js';
+import type { FonctionnaireDto, ListeFonctionnairesDto, TRIS_FONCTIONNAIRES } from './fonctionnaire.dto.js';
 
 const SELECTION = {
   id: true,
@@ -64,7 +65,7 @@ export class FonctionnairesService {
       this.prisma.fonctionnaire.findMany({
         where,
         select: SELECTION,
-        orderBy: [{ nom: 'asc' }, { prenom: 'asc' }],
+        orderBy: triFonctionnaires(f.tri ?? 'nom', f.sens ?? 'asc'),
         skip: (f.page - 1) * f.taille,
         take: f.taille,
       }),
@@ -193,5 +194,24 @@ export class FonctionnairesService {
       situationFamiliale: dto.situationFamiliale ?? null,
       rib: dto.rib ?? null,
     };
+  }
+}
+
+/** Ordre de la liste selon la colonne choisie (à égalité : par nom) */
+function triFonctionnaires(tri: (typeof TRIS_FONCTIONNAIRES)[number], s: Sens): Prisma.FonctionnaireOrderByWithRelationInput[] {
+  const parNom: Prisma.FonctionnaireOrderByWithRelationInput[] = [{ nom: 'asc' }, { prenom: 'asc' }];
+  switch (tri) {
+    case 'ppr':
+      return [{ ppr: s }];
+    case 'cin':
+      return [{ cin: s }];
+    case 'grade':
+      return [{ grade: { ordreAffichage: s } }, ...parNom];
+    case 'juridiction':
+      return [{ juridiction: { code: s } }, ...parNom];
+    case 'service':
+      return [{ service: { nom: s } }, ...parNom];
+    default:
+      return [{ nom: s }, { prenom: s }];
   }
 }

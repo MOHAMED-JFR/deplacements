@@ -13,7 +13,8 @@ import { calculerOrdre, type ResultatOrdre } from '../indemnites/calcul-ordre.js
 import { ErreurCalcul } from '../indemnites/calculateur-taux.js';
 import { montantEnLettres } from '../indemnites/montant-en-lettres.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { EtapeCalculDto, ListeOrdresDto, OrdreDto, SimulationDto } from './ordre.dto.js';
+import type { Sens } from '../commun/tri.js';
+import type { EtapeCalculDto, ListeOrdresDto, OrdreDto, SimulationDto, TRIS_ORDRES } from './ordre.dto.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -91,7 +92,7 @@ export class OrdresService {
       this.prisma.ordreMission.findMany({
         where,
         include: INCLUSION,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        orderBy: triOrdres(f.tri ?? 'numero', f.sens ?? 'desc'),
         skip: (f.page - 1) * f.taille,
         take: f.taille,
       }),
@@ -433,6 +434,7 @@ export class OrdresService {
       numeroEtape: i + 1,
       lieuDepart: e.lieuDepart,
       destination: e.destination,
+      lieuRetour: e.lieuRetour || e.lieuDepart,
       departLe: versBase(e.departLe),
       retourLe: versBase(e.retourLe),
       moyenTransport: e.moyenTransport,
@@ -476,6 +478,7 @@ export class OrdresService {
         numeroEtape: d.numeroEtape,
         lieuDepart: d.lieuDepart,
         destination: d.destination,
+        lieuRetour: d.lieuRetour,
         departLe: depuisBase(d.departLe),
         retourLe: depuisBase(d.retourLe),
         moyenTransport: d.moyenTransport,
@@ -489,6 +492,20 @@ export class OrdresService {
         montantAnnexes: d.montantAnnexes.toFixed(2),
       })),
     };
+  }
+}
+
+/** Ordre de la liste selon la colonne choisie (le numéro suit l'ordre de création) */
+function triOrdres(tri: (typeof TRIS_ORDRES)[number], s: Sens): Prisma.OrdreMissionOrderByWithRelationInput[] {
+  switch (tri) {
+    case 'agent':
+      return [{ fonctionnaire: { nom: s } }, { fonctionnaire: { prenom: s } }, { id: 'desc' }];
+    case 'date':
+      return [{ dateOrdre: s }, { id: s }];
+    case 'montant':
+      return [{ totalNet: s }, { id: 'desc' }];
+    default:
+      return [{ id: s }];
   }
 }
 

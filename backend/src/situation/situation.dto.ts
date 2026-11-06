@@ -1,9 +1,12 @@
+import { SENS, type Sens } from '../commun/tri.js';
 import { Transform, Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Filtres de la situation. Les brouillons ne sont jamais comptés (ce ne sont pas des engagements). */
+export const TRIS_SITUATION = ['numero', 'periode', 'agent', 'juridiction', 'destination', 'jours', 'sejour', 'annexes', 'net'] as const;
+
 export class SituationDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() || undefined : value))
   @IsOptional()
@@ -68,6 +71,15 @@ export class SituationDto {
   @Type(() => Number)
   @IsInt()
   @Min(10)
-  @Max(200)
+  @Max(5000) // un PDF reprend tout le registre filtré
   taille: number = 25;
+
+  /** Colonne de tri (clic sur l'en-tête) */
+  @IsOptional()
+  @IsIn(TRIS_SITUATION)
+  tri?: (typeof TRIS_SITUATION)[number];
+
+  @IsOptional()
+  @IsIn(SENS)
+  sens?: Sens;
 }

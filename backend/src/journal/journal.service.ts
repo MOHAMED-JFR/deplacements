@@ -61,7 +61,7 @@ export class JournalService {
       this.prisma.journalAudit.findMany({
         where,
         include: INCLUSION,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        orderBy: triJournal(f),
         skip: (f.page - 1) * f.taille,
         take: f.taille,
       }),
@@ -85,7 +85,7 @@ export class JournalService {
     const entrees = await this.prisma.journalAudit.findMany({
       where: this.filtre(f),
       include: INCLUSION,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: triJournal(f),
       take: 100_000,
     });
     return this.serialiser(entrees);
@@ -118,5 +118,20 @@ export class JournalService {
           : null,
       };
     });
+  }
+}
+
+/** Ordre du journal selon la colonne choisie (par défaut : le plus récent d'abord) */
+function triJournal(f: JournalDto): Prisma.JournalAuditOrderByWithRelationInput[] {
+  const s = f.sens ?? 'desc';
+  switch (f.tri) {
+    case 'utilisateur':
+      return [{ utilisateur: { identifiant: s } }, { id: 'desc' }];
+    case 'action':
+      return [{ action: s }, { id: 'desc' }];
+    case 'ip':
+      return [{ ip: s }, { id: 'desc' }];
+    default:
+      return [{ createdAt: s }, { id: s }];
   }
 }

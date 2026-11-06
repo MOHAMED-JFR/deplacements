@@ -18,6 +18,7 @@ export const EVENEMENTS: Record<string, { libelle: string; categorie: Categorie 
   'om.supprimer': { libelle: 'Suppression d’un ordre (avec motif)', categorie: 'missions' },
   'om.imprimer': { libelle: 'Impression d’un document officiel', categorie: 'missions' },
   'situation.exporter': { libelle: 'Export Excel de la situation', categorie: 'missions' },
+  'situation.imprimer': { libelle: 'PDF de la situation', categorie: 'missions' },
   'bareme.modifier': { libelle: 'Modification du barème', categorie: 'missions' },
 
   // Personnel
@@ -41,6 +42,7 @@ export const EVENEMENTS: Record<string, { libelle: string; categorie: Categorie 
   'compte.activer': { libelle: 'Réactivation d’un compte', categorie: 'securite' },
   'compte.desactiver': { libelle: 'Désactivation d’un compte', categorie: 'securite' },
   'journal.exporter': { libelle: 'Export du journal d’audit', categorie: 'securite' },
+  'journal.imprimer': { libelle: 'PDF du journal d’audit', categorie: 'securite' },
 };
 
 export function decrire(action: string) {

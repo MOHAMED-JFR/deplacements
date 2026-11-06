@@ -37,6 +37,9 @@ interface Etape {
   cle: number;
   lieuDepart: string;
   destination: string;
+  /** Lieu de retour ; suit le lieu de départ (aller-retour) tant qu'il n'est pas modifié */
+  lieuRetour: string;
+  retourAuto: boolean;
   departDate: string;
   departHeure: string;
   retourDate: string;
@@ -53,15 +56,21 @@ const HEURES = Array.from({ length: 96 }, (_, i) => `${String(Math.floor(i / 4))
 let compteurCle = 0;
 const nouvelleCle = () => ++compteurCle;
 
+/** Horaires proposés par défaut : journée complète (3 taux), de 05h00 à 21h00 */
+const HEURE_DEPART_DEFAUT = '05:00';
+const HEURE_RETOUR_DEFAUT = '21:00';
+
 function etapeVide(lieuDepart: string, date = aujourdhui()): Etape {
   return {
     cle: nouvelleCle(),
     lieuDepart,
     destination: '',
+    lieuRetour: lieuDepart,
+    retourAuto: true,
     departDate: date,
-    departHeure: '08:00',
+    departHeure: HEURE_DEPART_DEFAUT,
     retourDate: date,
-    retourHeure: '18:00',
+    retourHeure: HEURE_RETOUR_DEFAUT,
     moyenTransport: 'voiture_service',
     immatriculation: '',
     montantAnnexes: '',
@@ -128,6 +137,8 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
           cle: nouvelleCle(),
           lieuDepart: d.lieuDepart,
           destination: d.destination,
+          lieuRetour: d.lieuRetour,
+          retourAuto: d.lieuRetour === d.lieuDepart,
           departDate: d.departLe.slice(0, 10),
           departHeure: d.departLe.slice(11, 16),
           retourDate: d.retourLe.slice(0, 10),
@@ -150,29 +161,32 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
   function choisirAgent(a: AgentChoisi | null) {
     setAgent(a);
     if (a?.residence && !ordre) {
-      setEtapes((es) => es.map((e, i) => (i === 0 && (!e.lieuDepart || e.lieuDepart.startsWith('Rabat (')) ? { ...e, lieuDepart: a.residence! } : e)));
+      setEtapes((es) => es.map((e, i) => (i === 0 && (!e.lieuDepart || e.lieuDepart.startsWith('Rabat (')) ? { ...e, lieuDepart: a.residence!, ...(e.retourAuto ? { lieuRetour: a.residence! } : {}) } : e)));
     }
   }
 
   const maj = (cle: number, champ: keyof Etape, valeur: string) =>
-    setEtapes((es) => es.map((e) => (e.cle === cle ? { ...e, [champ]: valeur } : e)));
+    setEtapes((es) =>
+      es.map((e) => {
+        if (e.cle !== cle) return e;
+        // Aller-retour : le lieu de retour suit le lieu de départ tant qu'il n'a pas été changé
+        if (champ === 'lieuDepart' && e.retourAuto) return { ...e, lieuDepart: valeur, lieuRetour: valeur };
+        if (champ === 'lieuRetour') return { ...e, lieuRetour: valeur, retourAuto: valeur === e.lieuDepart };
+        return { ...e, [champ]: valeur };
+      }),
+    );
 
   function ajouterEtape() {
     setEtapes((es) => {
       const derniere = es[es.length - 1];
-      // La nouvelle étape part au retour de la précédente et se termine à 18h00 (le lendemain si besoin)
-      const memeJour = derniere.retourHeure < '18:00';
-      const [a, m, j] = derniere.retourDate.split('-').map(Number);
-      const retourDate = memeJour || !derniere.retourDate
-        ? derniere.retourDate
-        : new Date(Date.UTC(a, m - 1, j + 1)).toISOString().slice(0, 10);
+      // Nouveau déplacement : le lendemain du retour précédent, 05h00 → 21h00 (pas de chevauchement),
+      // au départ de là où le précédent s'est terminé
+      const [a, m, j] = (derniere.retourDate || aujourdhui()).split('-').map(Number);
+      const lendemain = new Date(Date.UTC(a, m - 1, j + 1)).toISOString().slice(0, 10);
       return [
         ...es,
         {
-          ...etapeVide(derniere.destination || derniere.lieuDepart, derniere.retourDate),
-          departHeure: derniere.retourHeure,
-          retourDate,
-          retourHeure: '18:00',
+          ...etapeVide(derniere.lieuRetour || derniere.lieuDepart, lendemain),
           moyenTransport: derniere.moyenTransport,
           immatriculation: derniere.immatriculation,
         },
@@ -217,6 +231,7 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
           ...versApi(e),
           lieuDepart: e.lieuDepart,
           destination: e.destination,
+          lieuRetour: e.lieuRetour,
           moyenTransport: e.moyenTransport,
           immatriculation: e.immatriculation,
           objet: e.objet,
@@ -364,6 +379,11 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
                       <span className="flex h-6 w-6 items-center justify-center rounded-full bg-cdc-800 text-xs font-bold text-white">{i + 1}</span>
                       <p className="flex min-w-0 flex-1 items-center gap-1 truncate text-sm font-semibold text-slate-800">
                         {e.lieuDepart || '…'} <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" /> {e.destination || '…'}
+                        {e.lieuRetour && e.lieuRetour !== e.lieuDepart ? (
+                          <><ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" /> {e.lieuRetour}</>
+                        ) : (
+                          <span className="font-normal text-slate-500">et retour</span>
+                        )}
                       </p>
                       {r && (
                         <span className="rounded-md border border-cdc-100 bg-cdc-50 px-2 py-0.5 font-mono text-xs font-semibold text-cdc-700">
@@ -387,6 +407,15 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
                       <Libelle texte="Destination / étape" requis>
                         <input className={champ} required minLength={2} maxLength={120} value={e.destination} onChange={(ev) => maj(e.cle, 'destination', ev.target.value)} placeholder="ex : Tanger" />
                       </Libelle>
+                      <Libelle texte="Lieu de retour" requis>
+                        <input className={champ} required minLength={2} maxLength={120} value={e.lieuRetour} onChange={(ev) => maj(e.cle, 'lieuRetour', ev.target.value)}
+                          title="Par défaut le lieu de départ (aller-retour)" />
+                      </Libelle>
+                      <Libelle texte="Moyen de transport" requis>
+                        <select className={champ} value={e.moyenTransport} onChange={(ev) => maj(e.cle, 'moyenTransport', ev.target.value)}>
+                          {Object.entries(LIBELLE_TRANSPORT).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        </select>
+                      </Libelle>
                       <Libelle texte="Départ (date et heure)" requis className="lg:col-span-2">
                         <div className="flex gap-1.5">
                           <input type="date" required className={champDate} value={e.departDate} onChange={(ev) => maj(e.cle, 'departDate', ev.target.value)} aria-label="Date de départ" />
@@ -403,11 +432,6 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
                           </select>
                         </div>
                       </Libelle>
-                      <Libelle texte="Moyen de transport" requis>
-                        <select className={champ} value={e.moyenTransport} onChange={(ev) => maj(e.cle, 'moyenTransport', ev.target.value)}>
-                          {Object.entries(LIBELLE_TRANSPORT).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                        </select>
-                      </Libelle>
                       <Libelle texte="Immatriculation (facultatif)">
                         <input className={champ} maxLength={30} value={e.immatriculation} onChange={(ev) => maj(e.cle, 'immatriculation', ev.target.value)} placeholder="ex : 148920-M-01" />
                       </Libelle>
@@ -415,7 +439,7 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
                         <input className={`${champ} font-mono`} inputMode="decimal" pattern="\d{1,7}([.,]\d{1,2})?" title="Montant en DH, ex : 120 ou 120.50"
                           value={e.montantAnnexes} onChange={(ev) => maj(e.cle, 'montantAnnexes', ev.target.value.replace(',', '.'))} placeholder="0" />
                       </Libelle>
-                      <Libelle texte="Objet de cette étape (facultatif)">
+                      <Libelle texte="Objet de cette étape (facultatif)" className="lg:col-span-2">
                         <input className={champ} maxLength={255} value={e.objet} onChange={(ev) => maj(e.cle, 'objet', ev.target.value)} placeholder="ex : Contrôle sur place" />
                       </Libelle>
                     </div>

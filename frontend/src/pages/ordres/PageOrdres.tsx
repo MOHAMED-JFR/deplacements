@@ -18,16 +18,20 @@ import { Link, useNavigate } from 'react-router';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import BadgeStatut from '../../composants/BadgeStatut';
+import { avecTri, EnTeteTri, useTri } from '../../composants/EnTeteTri';
 import { aujourdhui, dateFr, dirhams } from '../../format';
 import { useDiffere } from '../../hooks';
 import { useReferentiels } from '../../referentiels';
 import { LIBELLE_REGLEMENT, LIBELLE_TRANSPORT, type OrdreMission, type PageOrdres as PageResultat, type StatutOrdre, type Zone } from '../../types';
 import FormulaireOrdre from './FormulaireOrdre';
+import { urlPdfOrdre } from './impression/PageImpression';
 
 const champ = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-cdc-600 focus:ring-2 focus:ring-cdc-100';
 
 export default function PageOrdres() {
   const { peut } = useAuth();
+  // Par défaut : les plus récents d'abord (ordre de création)
+  const { tri, basculer } = useTri<'numero' | 'agent' | 'date' | 'montant'>();
   const navigate = useNavigate();
   const { data: referentiels } = useReferentiels();
 
@@ -42,9 +46,9 @@ export default function PageOrdres() {
   const [formulaireOuvert, setFormulaireOuvert] = useState(false);
 
   const q = useDiffere(recherche.trim());
-  useEffect(() => setPage(1), [q, zone, statut, juridictionId, du, au, taille]);
+  useEffect(() => setPage(1), [q, zone, statut, juridictionId, du, au, taille, tri.cle, tri.sens]);
 
-  const params = new URLSearchParams({ page: String(page), taille: String(taille) });
+  const params = avecTri(new URLSearchParams({ page: String(page), taille: String(taille) }), tri);
   if (q) params.set('q', q);
   if (zone) params.set('zone', zone);
   if (statut) params.set('statut', statut);
@@ -179,11 +183,11 @@ export default function PageOrdres() {
             <table className="w-full min-w-[960px] text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
                 <tr>
-                  <th className="px-4 py-3">N° ordre / statut</th>
-                  <th className="px-4 py-3">Missionnaire / PPR</th>
-                  <th className="px-4 py-3">Itinéraire & dates</th>
+                  <EnTeteTri cle="numero" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-3">N° ordre / statut</EnTeteTri>
+                  <EnTeteTri cle="agent" tri={tri} onTri={basculer} className="px-4 py-3">Missionnaire / PPR</EnTeteTri>
+                  <EnTeteTri cle="date" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-3">Itinéraire & dates</EnTeteTri>
                   <th className="px-4 py-3">Taux / jours</th>
-                  <th className="px-4 py-3 text-right">Montant net</th>
+                  <EnTeteTri cle="montant" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-3">Montant net</EnTeteTri>
                   <th className="px-4 py-3 text-right">Documents</th>
                 </tr>
               </thead>
@@ -283,16 +287,16 @@ function Ligne({ o, onOuvrir, peutImprimer }: { o: OrdreMission; onOuvrir: () =>
         <div className="inline-flex flex-col items-stretch gap-1">
           {peutImprimer && o.statut !== 'brouillon' && (
             <>
-              <Link to={`/ordres/${o.uid}/imprimer/ordre-mission`} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}
+              <a href={urlPdfOrdre(o.uid, 'ordre-mission')} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}
                 title="Ordre de mission (PDF / imprimer)"
                 className="inline-flex items-center justify-center gap-1 rounded-lg border border-cdc-100 bg-cdc-50 px-3 py-1.5 text-xs font-medium text-cdc-800 hover:bg-cdc-100">
                 <FileText className="h-3.5 w-3.5" /> OM
-              </Link>
-              <Link to={`/ordres/${o.uid}/imprimer/etat-sommes-dues`} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}
+              </a>
+              <a href={urlPdfOrdre(o.uid, 'etat-sommes-dues')} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}
                 title="État des sommes dues (PDF / imprimer)"
                 className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100">
                 <FileText className="h-3.5 w-3.5" /> État
-              </Link>
+              </a>
             </>
           )}
         </div>

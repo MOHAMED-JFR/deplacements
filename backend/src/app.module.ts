@@ -8,6 +8,7 @@ import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { validerEnv } from './config/env.js';
 import { ParametresModule } from './parametres/parametres.module.js';
+import { PdfModule } from './pdf/pdf.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { FonctionnairesModule } from './fonctionnaires/fonctionnaires.module.js';
 import { JournalModule } from './journal/journal.module.js';
@@ -42,6 +43,7 @@ const production = process.env.NODE_ENV === 'production';
     SituationModule,
     ParametresModule,
     JournalModule,
+    PdfModule,
   ],
   controllers: [SanteController],
   providers: [

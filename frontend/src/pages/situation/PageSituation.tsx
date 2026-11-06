@@ -20,15 +20,17 @@ import { Link } from 'react-router';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import BadgeStatut from '../../composants/BadgeStatut';
+import { avecTri, EnTeteTri, trierListe, useTri } from '../../composants/EnTeteTri';
 import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dateFr, dirhams } from '../../format';
-import { useDiffere } from '../../hooks';
+import { modePdf, parametresUrl, useDiffere, useSignalPdf } from '../../hooks';
 import { useReferentiels } from '../../referentiels';
 import type { StatutOrdre } from '../../types';
 import ChoixFonctionnaire, { type AgentChoisi } from '../ordres/ChoixFonctionnaire';
 import GraphiqueMensuel, { nomMois } from './GraphiqueMensuel';
+import ImpressionSituation from './ImpressionSituation';
 
-interface Cumul {
+export interface Cumul {
   nbMissions: number;
   nbJours: number;
   nbTaux: number;
@@ -37,7 +39,7 @@ interface Cumul {
   montantEnCours: string;
 }
 
-interface LigneRegistre {
+export interface LigneRegistre {
   uid: string;
   numero: string;
   statut: StatutOrdre;
@@ -59,7 +61,7 @@ interface LigneRegistre {
   net: string;
 }
 
-interface Situation {
+export interface Situation {
   resume: Cumul & { nbAgents: number; totalSejour: string; totalAnnexes: string };
   parAgent: (Cumul & { agent: string; ppr: string; grade: string; corps: string; juridiction: string })[];
   parJuridiction: (Cumul & { juridiction: string; nbAgents: number })[];
@@ -67,7 +69,7 @@ interface Situation {
   registre: { total: number; page: number; taille: number; elements: LigneRegistre[] };
 }
 
-type Onglet = 'registre' | 'agents' | 'juridictions' | 'mois';
+export type Onglet = 'registre' | 'agents' | 'juridictions' | 'mois';
 const ONGLETS: { cle: Onglet; libelle: string }[] = [
   { cle: 'registre', libelle: 'Registre détaillé' },
   { cle: 'agents', libelle: 'Par agent' },
@@ -111,23 +113,32 @@ export default function PageSituation() {
   const { data: referentiels } = useReferentiels();
   const anneeCourante = Number(aujourdhui().slice(0, 4));
 
-  const [recherche, setRecherche] = useState('');
-  const [annee, setAnnee] = useState(String(anneeCourante));
-  const [trimestre, setTrimestre] = useState('');
-  const [juridictionId, setJuridictionId] = useState('');
-  const [du, setDu] = useState('');
-  const [au, setAu] = useState('');
-  const [agent, setAgent] = useState<AgentChoisi | null>(null);
-  const [corps, setCorps] = useState('');
-  const [statut, setStatut] = useState('');
-  const [zone, setZone] = useState('');
-  const [onglet, setOnglet] = useState<Onglet>('registre');
+  // Filtres de départ lus dans l'adresse (utilisé pour le PDF : la page est ouverte avec les filtres choisis)
+  const [url] = useState(parametresUrl);
+  const pdf = modePdf();
+  const [recherche, setRecherche] = useState(url.get('q') ?? '');
+  const [annee, setAnnee] = useState(url.has('pdf') ? (url.get('annee') ?? '') : String(anneeCourante));
+  const [trimestre, setTrimestre] = useState(url.get('trimestre') ?? '');
+  const [juridictionId, setJuridictionId] = useState(url.get('juridictionId') ?? '');
+  const [du, setDu] = useState(url.get('du') ?? '');
+  const [au, setAu] = useState(url.get('au') ?? '');
+  const [agent, setAgent] = useState<AgentChoisi | null>(() =>
+    url.get('fonctionnaireId')
+      ? { id: Number(url.get('fonctionnaireId')), nom: url.get('agentNom') ?? 'Agent', prenom: '', ppr: '', gradeId: 0, gradeLibelle: '', residence: null, juridictionCode: '' }
+      : null,
+  );
+  const [corps, setCorps] = useState(url.get('corps') ?? '');
+  const [statut, setStatut] = useState(url.get('statut') ?? '');
+  const [zone, setZone] = useState(url.get('zone') ?? '');
+  const [onglet, setOnglet] = useState<Onglet>((url.get('onglet') as Onglet | null) ?? 'registre');
+  type CleTri = 'numero' | 'periode' | 'agent' | 'juridiction' | 'destination' | 'jours' | 'sejour' | 'annexes' | 'net';
+  const { tri, basculer } = useTri<CleTri>({ cle: (url.get('tri') as CleTri | null) ?? null, sens: url.get('sens') === 'desc' ? 'desc' : 'asc' });
   const [page, setPage] = useState(1);
   const [taille, setTaille] = useState(25);
   const [export_, setExport] = useState(false);
 
   const q = useDiffere(recherche.trim());
-  useEffect(() => setPage(1), [q, annee, trimestre, juridictionId, du, au, agent, corps, statut, zone, taille]);
+  useEffect(() => setPage(1), [q, annee, trimestre, juridictionId, du, au, agent, corps, statut, zone, taille, tri.cle, tri.sens]);
 
   const filtres = new URLSearchParams();
   if (q) filtres.set('q', q);
@@ -140,15 +151,27 @@ export default function PageSituation() {
   if (corps) filtres.set('corps', corps);
   if (statut) filtres.set('statut', statut);
   if (zone) filtres.set('zone', zone);
+  avecTri(filtres, tri); // le PDF et l'export Excel suivent le même ordre
   const avecPage = new URLSearchParams(filtres);
   avecPage.set('page', String(page));
-  avecPage.set('taille', String(taille));
+  // PDF : tout le registre filtré sur une seule demande
+  avecPage.set('taille', String(pdf ? 5000 : taille));
 
   const { data: s, isPending, isFetching, isError, error } = useQuery({
     queryKey: ['situation', avecPage.toString()],
     queryFn: () => api.get<Situation>(`/situation?${avecPage}`),
     placeholderData: keepPreviousData,
   });
+
+  useSignalPdf(Boolean(s) && !isFetching, isError ? error.message : null);
+
+  /** PDF de la situation avec les filtres et l'onglet affichés, dans un nouvel onglet */
+  function ouvrirPdf() {
+    const p = new URLSearchParams(filtres);
+    p.set('onglet', onglet);
+    if (agent) p.set('agentNom', `${agent.nom} ${agent.prenom}`.trim());
+    window.open(`/api/pdf/situation?${p}`, '_blank', 'noopener');
+  }
 
   const filtresActifs = Boolean(recherche || annee !== String(anneeCourante) || trimestre || juridictionId || du || au || agent || corps || statut || zone);
   function reinitialiser() {
@@ -196,7 +219,9 @@ export default function PageSituation() {
   const nbPages = s ? Math.max(1, Math.ceil(s.registre.total / s.registre.taille)) : 1;
 
   return (
-    <div className="space-y-5">
+    <>
+    {/* Écran ; à l'impression et dans le PDF, c'est la mise en page d'ImpressionSituation qui apparaît */}
+    <div className="space-y-5 print:hidden">
       {/* En-tête */}
       <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
         <div>
@@ -209,13 +234,13 @@ export default function PageSituation() {
           <p className="mt-1 hidden text-xs text-slate-600 print:block">Filtres : {libelleFiltres.join(' • ')} — édité le {new Date().toLocaleString('fr-FR')} par {utilisateur?.nomComplet}</p>
         </div>
         <div className="no-print flex flex-col gap-2 sm:flex-row">
-          {peut('situation.exporter') && (
+          {peut('situation.exporter') && !pdf && (
             <button type="button" onClick={exporter} disabled={export_ || !s}
               className="flex items-center justify-center gap-2 rounded-lg bg-cdc-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-cdc-800 disabled:opacity-60">
               {export_ ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />} Générer Excel (.xlsx)
             </button>
           )}
-          <button type="button" onClick={() => window.print()} disabled={!s}
+          <button type="button" onClick={ouvrirPdf} disabled={!s}
             className="flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60">
             <Printer className="h-4 w-4" /> Imprimer la situation
           </button>
@@ -349,15 +374,15 @@ export default function PageSituation() {
                     <table className="w-full min-w-[1000px] text-left text-sm">
                       <thead className="bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
                         <tr>
-                          <th className="px-4 py-2.5">N° mission</th>
-                          <th className="px-4 py-2.5">Période</th>
-                          <th className="px-4 py-2.5">Bénéficiaire</th>
-                          <th className="px-4 py-2.5">Juridiction</th>
-                          <th className="px-4 py-2.5">Destination</th>
-                          <th className="px-4 py-2.5 text-center">Jours / taux</th>
-                          <th className="px-4 py-2.5 text-right">Séjour</th>
-                          <th className="px-4 py-2.5 text-right">Frais</th>
-                          <th className="px-4 py-2.5 text-right">Total net</th>
+                          <EnTeteTri cle="numero" tri={tri} onTri={basculer} className="px-4 py-2.5">N° mission</EnTeteTri>
+                          <EnTeteTri cle="periode" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-2.5">Période</EnTeteTri>
+                          <EnTeteTri cle="agent" tri={tri} onTri={basculer} className="px-4 py-2.5">Bénéficiaire</EnTeteTri>
+                          <EnTeteTri cle="juridiction" tri={tri} onTri={basculer} className="px-4 py-2.5">Juridiction</EnTeteTri>
+                          <EnTeteTri cle="destination" tri={tri} onTri={basculer} className="px-4 py-2.5">Destination</EnTeteTri>
+                          <EnTeteTri cle="jours" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-2.5 text-center">Jours / taux</EnTeteTri>
+                          <EnTeteTri cle="sejour" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">Séjour</EnTeteTri>
+                          <EnTeteTri cle="annexes" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">Frais</EnTeteTri>
+                          <EnTeteTri cle="net" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">Total net</EnTeteTri>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -400,14 +425,14 @@ export default function PageSituation() {
               <TableauCumuls
                 titre="Cumul par agent (du plus élevé au plus faible)"
                 colonnes={['Agent', 'Juridiction']}
-                lignes={s.parAgent.map((a) => ({ cle: a.ppr, cellules: [<><p className="font-semibold text-slate-900">{a.agent}</p><p className="text-xs text-slate-500">PPR {a.ppr} • {a.grade}</p></>, a.juridiction], c: a }))}
+                lignes={s.parAgent.map((a) => ({ cle: a.ppr, texteTri: a.agent, cellules: [<><p className="font-semibold text-slate-900">{a.agent}</p><p className="text-xs text-slate-500">PPR {a.ppr} • {a.grade}</p></>, a.juridiction], c: a }))}
               />
             )}
             {onglet === 'juridictions' && (
               <TableauCumuls
                 titre="Cumul par juridiction"
                 colonnes={['Juridiction', 'Bénéficiaires']}
-                lignes={s.parJuridiction.map((j) => ({ cle: j.juridiction, cellules: [<span className="font-semibold">{j.juridiction}</span>, j.nbAgents], c: j }))}
+                lignes={s.parJuridiction.map((j) => ({ cle: j.juridiction, texteTri: j.juridiction, cellules: [<span className="font-semibold">{j.juridiction}</span>, j.nbAgents], c: j }))}
               />
             )}
             {onglet === 'mois' && (
@@ -420,7 +445,7 @@ export default function PageSituation() {
                 <TableauCumuls
                   titre="Détail mensuel"
                   colonnes={['Mois']}
-                  lignes={s.parMois.map((m) => ({ cle: m.mois, cellules: [nomMois(m.mois)], c: m }))}
+                  lignes={s.parMois.map((m) => ({ cle: m.mois, texteTri: m.mois, cellules: [nomMois(m.mois)], c: m }))}
                 />
               </>
             )}
@@ -428,15 +453,31 @@ export default function PageSituation() {
         </div>
       )}
     </div>
+    {s && (
+      <ImpressionSituation s={s} onglet={onglet} filtres={libelleFiltres.filter((x): x is string => Boolean(x))} auteur={utilisateur?.nomComplet ?? ''} />
+    )}
+    </>
   );
 }
 
 /** Tableau de cumuls (missions, jours, total, réglé, en cours) avec ligne de total */
-function TableauCumuls({ titre, colonnes, lignes }: {
+function TableauCumuls({ titre, colonnes, lignes: lignesRecues }: {
   titre: string;
   colonnes: string[];
-  lignes: { cle: string; cellules: ReactNode[]; c: Cumul }[];
+  /** texteTri : valeur utilisée pour trier la première colonne (nom, code, mois AAAA-MM) */
+  lignes: { cle: string; texteTri: string; cellules: ReactNode[]; c: Cumul }[];
 }) {
+  type CleTri = 'libelle' | 'missions' | 'jours' | 'net' | 'regle' | 'encours';
+  const { tri, basculer } = useTri<CleTri>();
+  const VALEUR: Record<CleTri, (l: (typeof lignesRecues)[number]) => string | number> = {
+    libelle: (l) => l.texteTri,
+    missions: (l) => l.c.nbMissions,
+    jours: (l) => l.c.nbJours,
+    net: (l) => Number(l.c.totalNet),
+    regle: (l) => Number(l.c.montantRegle),
+    encours: (l) => Number(l.c.montantEnCours),
+  };
+  const lignes = tri.cle ? trierListe(lignesRecues, VALEUR[tri.cle], tri.sens) : lignesRecues;
   const somme = (k: 'totalNet' | 'montantRegle' | 'montantEnCours') => lignes.reduce((t, l) => t + Math.round(Number(l.c[k]) * 100), 0) / 100;
   return (
     <>
@@ -448,12 +489,18 @@ function TableauCumuls({ titre, colonnes, lignes }: {
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead className="bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
               <tr>
-                {colonnes.map((c) => <th key={c} className="px-4 py-2.5">{c}</th>)}
-                <th className="px-4 py-2.5 text-center">Missions</th>
-                <th className="px-4 py-2.5 text-center">Jours</th>
-                <th className="px-4 py-2.5 text-right">Total net</th>
-                <th className="px-4 py-2.5 text-right">Réglé</th>
-                <th className="px-4 py-2.5 text-right">En cours</th>
+                {colonnes.map((c, i) =>
+                  i === 0 ? (
+                    <EnTeteTri key={c} cle="libelle" tri={tri} onTri={basculer} className="px-4 py-2.5">{c}</EnTeteTri>
+                  ) : (
+                    <th key={c} className="px-4 py-2.5">{c}</th>
+                  ),
+                )}
+                <EnTeteTri cle="missions" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-2.5 text-center">Missions</EnTeteTri>
+                <EnTeteTri cle="jours" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-2.5 text-center">Jours</EnTeteTri>
+                <EnTeteTri cle="net" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">Total net</EnTeteTri>
+                <EnTeteTri cle="regle" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">Réglé</EnTeteTri>
+                <EnTeteTri cle="encours" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">En cours</EnTeteTri>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
