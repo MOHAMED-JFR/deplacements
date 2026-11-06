@@ -1,8 +1,9 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import argon2 from 'argon2';
 import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { verifierPolitique } from './politique-mot-de-passe.js';
 import type { UtilisateurConnecte } from './utilisateur-connecte.js';
 
 const MAX_TENTATIVES = 5;
@@ -23,7 +24,7 @@ export class AuthService {
     return argon2.hash(motDePasse, { type: argon2.argon2id });
   }
 
-  async verifierIdentifiants(identifiant: string, motDePasse: string, req: Request): Promise<number> {
+  async verifierIdentifiants(identifiant: string, motDePasse: string, req: Request): Promise<{ id: number; versionSession: number }> {
     const u = await this.prisma.utilisateur.findUnique({ where: { identifiant } });
 
     if (!u) {
@@ -66,11 +67,15 @@ export class AuthService {
     });
     await this.audit.journaliser({ action: 'connexion.reussie', utilisateurId: u.id, req });
 
-    return u.id;
+    return { id: u.id, versionSession: u.versionSession };
   }
 
-  /** Recharge l'utilisateur et ses droits. Retourne null si le compte n'existe plus ou est désactivé. */
   async charger(id: number): Promise<UtilisateurConnecte | null> {
+    return (await this.chargerSession(id))?.utilisateur ?? null;
+  }
+
+  /** Recharge l'utilisateur, ses droits et la version de ses sessions. null si le compte n'existe plus ou est désactivé. */
+  async chargerSession(id: number): Promise<{ utilisateur: UtilisateurConnecte; versionSession: number } | null> {
     const u = await this.prisma.utilisateur.findUnique({
       where: { id },
       include: {
@@ -92,13 +97,46 @@ export class AuthService {
           ];
 
     return {
-      id: u.id,
-      identifiant: u.identifiant,
-      nomComplet: u.nomComplet,
-      role: u.role.code,
-      // Seul le rôle "responsable" est limité à sa juridiction
-      juridictionId: u.role.code === 'responsable' ? u.juridictionId : null,
-      permissions: permissions.sort(),
+      versionSession: u.versionSession,
+      utilisateur: {
+        id: u.id,
+        identifiant: u.identifiant,
+        nomComplet: u.nomComplet,
+        role: u.role.code,
+        // Seul le rôle "responsable" est limité à sa juridiction
+        juridictionId: u.role.code === 'responsable' ? u.juridictionId : null,
+        permissions: permissions.sort(),
+        doitChangerMotDePasse: u.doitChangerMotDePasse,
+      },
     };
+  }
+
+  /**
+   * Changement de son propre mot de passe. Les autres sessions du compte sont déconnectées
+   * (la nouvelle version de session est renvoyée pour garder la session en cours).
+   */
+  async changerMotDePasse(id: number, actuel: string, nouveau: string, req: Request): Promise<number> {
+    const u = await this.prisma.utilisateur.findUniqueOrThrow({ where: { id } });
+
+    if (!(await argon2.verify(u.motDePasse, actuel))) {
+      await this.audit.journaliser({ action: 'mot_de_passe.echec', utilisateurId: id, req });
+      throw new BadRequestException('Mot de passe actuel incorrect.');
+    }
+    const refus = verifierPolitique(nouveau, u.identifiant);
+    if (refus) throw new BadRequestException(refus);
+    if (await argon2.verify(u.motDePasse, nouveau)) {
+      throw new BadRequestException("Le nouveau mot de passe doit être différent de l'ancien.");
+    }
+
+    const maj = await this.prisma.utilisateur.update({
+      where: { id },
+      data: {
+        motDePasse: await AuthService.hacher(nouveau),
+        doitChangerMotDePasse: false,
+        versionSession: { increment: 1 },
+      },
+    });
+    await this.audit.journaliser({ action: 'mot_de_passe.changer', utilisateurId: id, req });
+    return maj.versionSession;
   }
 }

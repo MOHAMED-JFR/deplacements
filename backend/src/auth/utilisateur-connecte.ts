@@ -9,11 +9,15 @@ export interface UtilisateurConnecte {
   /** null = accès à toutes les juridictions */
   juridictionId: number | null;
   permissions: string[];
+  /** Compte nouveau ou réinitialisé : seul le changement de mot de passe est autorisé */
+  doitChangerMotDePasse: boolean;
 }
 
 declare module 'express-session' {
   interface SessionData {
     utilisateurId?: number;
+    /** Version du compte au moment de la connexion (voir Utilisateur.versionSession) */
+    versionSession?: number;
   }
 }
 

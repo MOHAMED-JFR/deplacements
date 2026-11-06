@@ -11,12 +11,15 @@ export interface Utilisateur {
   role: RoleCode;
   juridictionId: number | null;
   permissions: string[];
+  /** Compte nouveau ou réinitialisé : changement de mot de passe obligatoire */
+  doitChangerMotDePasse: boolean;
 }
 
 interface ContexteAuth {
   utilisateur: Utilisateur | null;
   chargement: boolean;
   connexion: (identifiant: string, motDePasse: string) => Promise<void>;
+  changerMotDePasse: (actuel: string, nouveau: string) => Promise<void>;
   deconnexion: () => Promise<void>;
   peut: (permission: string) => boolean;
 }
@@ -47,6 +50,10 @@ export function FournisseurAuth({ children }: { children: ReactNode }) {
     chargement: isPending,
     async connexion(identifiant, motDePasse) {
       const u = await api.post<Utilisateur>('/auth/connexion', { identifiant, motDePasse });
+      client.setQueryData(CLE, u);
+    },
+    async changerMotDePasse(actuel, nouveau) {
+      const u = await api.post<Utilisateur>('/auth/mot-de-passe', { actuel, nouveau });
       client.setQueryData(CLE, u);
     },
     async deconnexion() {

@@ -217,6 +217,10 @@ model Utilisateur {
   juridictionId       Int?                    @map("juridiction_id")
   fonctionnaireId     Int?                    @unique @map("fonctionnaire_id")
   actif               Boolean                 @default(true)
+  /// Augmente à chaque changement de mot de passe ou désactivation : les autres sessions deviennent invalides
+  versionSession      Int                     @default(0) @map("version_session")
+  /// Vrai pour un compte nouveau ou réinitialisé : changement obligatoire à la prochaine connexion
+  doitChangerMotDePasse Boolean               @default(false) @map("doit_changer_mot_de_passe")
   tentativesEchouees  Int                     @default(0) @map("tentatives_echouees")
   bloqueJusqua        DateTime?               @map("bloque_jusqua")
   derniereConnexionLe DateTime?               @map("derniere_connexion_le")

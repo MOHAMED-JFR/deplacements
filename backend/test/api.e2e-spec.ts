@@ -322,3 +322,139 @@ describe('Situation des déplacements', () => {
     expect(trace?.details).toMatchObject({ lignes: 2 });
   });
 });
+
+describe('Paramètres : barème historisé', () => {
+  let gradeId = 0;
+  let agentId = 0;
+
+  beforeAll(async () => {
+    // Grade propre à ce lancement : le barème réel n'est jamais modifié par les tests
+    const g = await prisma.grade.create({
+      data: {
+        code: `TEST_${RUN}`,
+        libelle: `Grade de test ${RUN}`,
+        corps: 'fonctionnaire',
+        ordreAffichage: 999,
+        baremes: {
+          create: [
+            { zone: 'interieur', mode: 'par_taux', montant: '60', dateDebut: new Date('2020-01-01T00:00:00Z') },
+            { zone: 'etranger', mode: 'par_jour', montant: '900', dateDebut: new Date('2020-01-01T00:00:00Z') },
+          ],
+        },
+      },
+    });
+    gradeId = g.id;
+    const ppr = String(8_000_000 + (parseInt(RUN, 36) % 999_999));
+    agentId = (await prisma.fonctionnaire.create({
+      data: { ppr, cin: `B${ppr}`, nom: 'BAREME', prenom: 'Test', gradeId, juridictionId: ids.a },
+    })).id;
+  });
+
+  const simuler = (date: string) =>
+    sessions.admin.post('/api/ordres-mission/simulation').set(H)
+      .send({ fonctionnaireId: agentId, zone: 'interieur', etapes: [{ departLe: `${date}T05:00`, retourLe: `${date}T21:00`, montantAnnexes: '0' }] })
+      .expect(200);
+
+  it('réservé à l’administrateur national', async () => {
+    await sessions.respAdmin.post('/api/parametres/baremes').set(H)
+      .send({ dateEffet: '2026-06-01', modifications: [{ gradeId, zone: 'interieur', montant: '75' }] }).expect(403);
+  });
+
+  it('nouveau montant à partir de la date d’effet, ancien montant avant', async () => {
+    await sessions.admin.post('/api/parametres/baremes').set(H)
+      .send({ dateEffet: '2026-06-01', referenceTexte: 'Décret de test', modifications: [{ gradeId, zone: 'interieur', montant: '75' }] })
+      .expect(200);
+
+    const lignes = await prisma.bareme.findMany({ where: { gradeId, zone: 'interieur' }, orderBy: { dateDebut: 'asc' } });
+    expect(lignes.map((l) => [l.montant.toFixed(2), l.dateFin?.toISOString().slice(0, 10) ?? null])).toEqual([
+      ['60.00', '2026-05-31'],
+      ['75.00', null],
+    ]);
+
+    expect((await simuler('2026-05-15')).body.totalNet).toBe('180.00'); // 3 × 60
+    expect((await simuler('2026-06-15')).body.totalNet).toBe('225.00'); // 3 × 75
+  });
+
+  it('refuse une date d’effet antérieure au barème actuel, ou sans changement', async () => {
+    const avant = await sessions.admin.post('/api/parametres/baremes').set(H)
+      .send({ dateEffet: '2026-05-01', modifications: [{ gradeId, zone: 'interieur', montant: '80' }] }).expect(400);
+    expect(avant.body.message).toContain('postérieure');
+    await sessions.admin.post('/api/parametres/baremes').set(H)
+      .send({ dateEffet: '2026-09-01', modifications: [{ gradeId, zone: 'interieur', montant: '75' }] }).expect(400);
+  });
+});
+
+describe('Paramètres : comptes utilisateurs et mots de passe', () => {
+  const identifiant = `regis.${RUN.toLowerCase()}`;
+  const PROVISOIRE = 'Provisoire-2026-abc';
+  const DEFINITIF = 'Definitif-2026-xyz';
+  let compteId = 0;
+
+  it('réservé à l’administrateur national', async () => {
+    await sessions.respAdmin.get('/api/parametres/comptes').expect(403);
+  });
+
+  it('refuse un mot de passe faible, un droit réservé, un rôle interdit, un responsable sans juridiction', async () => {
+    const base = { identifiant, nomComplet: 'Régisseur test', role: 'responsable_admin', permissionsSupplementaires: ['ordres.regler'] };
+    const faible = await sessions.admin.post('/api/parametres/comptes').set(H).send({ ...base, motDePasse: 'court1' }).expect(400);
+    expect(faible.body.message).toContain('12 caractères');
+    await sessions.admin.post('/api/parametres/comptes').set(H)
+      .send({ ...base, motDePasse: PROVISOIRE, permissionsSupplementaires: ['utilisateurs.gerer'] }).expect(403);
+    await sessions.admin.post('/api/parametres/comptes').set(H)
+      .send({ ...base, motDePasse: PROVISOIRE, role: 'responsable' }).expect(400);
+    await sessions.admin.post('/api/parametres/comptes').set(H)
+      .send({ ...base, motDePasse: PROVISOIRE, role: 'admin' }).expect(400);
+  });
+
+  it('crée le compte avec un droit supplémentaire et un mot de passe à changer', async () => {
+    const r = await sessions.admin.post('/api/parametres/comptes').set(H)
+      .send({ identifiant, nomComplet: 'Régisseur test', role: 'responsable_admin', permissionsSupplementaires: ['ordres.regler'], motDePasse: PROVISOIRE })
+      .expect(201);
+    compteId = r.body.id;
+    expect(r.body.doitChangerMotDePasse).toBe(true);
+    expect(r.body.permissionsSupplementaires).toEqual(['ordres.regler']);
+    await sessions.admin.post('/api/parametres/comptes').set(H)
+      .send({ identifiant, nomComplet: 'Doublon', role: 'responsable_admin', permissionsSupplementaires: [], motDePasse: PROVISOIRE }).expect(409);
+  });
+
+  it('changement obligatoire, puis les autres sessions du compte sont déconnectées', async () => {
+    const s1 = await connecter(identifiant, PROVISOIRE);
+    const s2 = await connecter(identifiant, PROVISOIRE);
+
+    const moi = await s1.get('/api/auth/moi').expect(200);
+    expect(moi.body.doitChangerMotDePasse).toBe(true);
+    expect(moi.body.permissions).toContain('ordres.regler');
+    await s1.get('/api/ordres-mission').expect(403); // bloqué tant que le mot de passe n'est pas changé
+
+    await s1.post('/api/auth/mot-de-passe').set(H).send({ actuel: 'faux-mot-de-passe-1', nouveau: DEFINITIF }).expect(400);
+    await s1.post('/api/auth/mot-de-passe').set(H).send({ actuel: PROVISOIRE, nouveau: PROVISOIRE }).expect(400);
+    await s1.post('/api/auth/mot-de-passe').set(H).send({ actuel: PROVISOIRE, nouveau: DEFINITIF }).expect(200);
+
+    await s1.get('/api/ordres-mission').expect(200); // la session en cours reste ouverte
+    await s2.get('/api/auth/moi').expect(401); // l'autre session est fermée
+  });
+
+  it('désactivation : déconnecte et bloque la connexion', async () => {
+    const session = sessions.regisseur; // compte créé au début des tests
+    await session.get('/api/auth/moi').expect(200);
+    const cible = await prisma.utilisateur.findUniqueOrThrow({ where: { identifiant: `regisseur.${RUN}` } });
+
+    await sessions.admin.post(`/api/parametres/comptes/${cible.id}/activation`).set(H).send({ actif: false }).expect(200);
+    await session.get('/api/auth/moi').expect(401);
+    await request(app.getHttpServer()).post('/api/auth/connexion').set(H)
+      .send({ identifiant: `regisseur.${RUN}`, motDePasse: MDP }).expect(401);
+  });
+
+  it('réinitialisation : mot de passe provisoire à changer, sessions fermées', async () => {
+    await sessions.admin.post(`/api/parametres/comptes/${compteId}/mot-de-passe`).set(H)
+      .send({ motDePasse: 'Nouveau-Provisoire-77' }).expect(200);
+    const c = await prisma.utilisateur.findUniqueOrThrow({ where: { id: compteId } });
+    expect(c.doitChangerMotDePasse).toBe(true);
+    expect(c.versionSession).toBe(2); // changement personnel + réinitialisation
+  });
+
+  it('le compte administrateur ne se modifie pas depuis cet écran', async () => {
+    const admin = await prisma.utilisateur.findUniqueOrThrow({ where: { identifiant: 'admin.national' } });
+    await sessions.admin.post(`/api/parametres/comptes/${admin.id}/activation`).set(H).send({ actif: false }).expect(403);
+  });
+});

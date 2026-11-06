@@ -147,6 +147,8 @@ async function main() {
         nomComplet: 'Administrateur National',
         motDePasse: await argon2.hash(motDePasse, { type: argon2.argon2id }),
         roleId: roleAdmin.id,
+        // Changement obligatoire à la première connexion (sauf base de tests automatiques)
+        doitChangerMotDePasse: process.env.NODE_ENV !== 'test',
         juridictionId: (await prisma.juridiction.findUniqueOrThrow({ where: { code: 'CC-SIEGE' } })).id,
       },
     });

@@ -2,6 +2,7 @@ import {
   Activity,
   FileStack,
   FileText,
+  KeyRound,
   LogOut,
   Menu,
   ShieldCheck,
@@ -13,6 +14,9 @@ import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { useAuth } from '../auth';
 import BoiteConfirmation from './BoiteConfirmation';
+import Fenetre from './Fenetre';
+import FormulaireMotDePasse from './FormulaireMotDePasse';
+import { useNotifier } from './Notifications';
 
 interface Lien {
   vers: string;
@@ -39,6 +43,8 @@ export default function Gabarit() {
   const { utilisateur, peut, deconnexion } = useAuth();
   const [menuOuvert, setMenuOuvert] = useState(false);
   const [confirmerSortie, setConfirmerSortie] = useState(false);
+  const [motDePasse, setMotDePasse] = useState(false);
+  const notifier = useNotifier();
   const liens = LIENS.filter((l) => peut(l.permission));
 
   const classeLien = ({ isActive }: { isActive: boolean }) =>
@@ -59,6 +65,14 @@ export default function Gabarit() {
             <p className="text-sm font-medium">{utilisateur?.nomComplet}</p>
             <p className="text-xs text-or-400">{utilisateur && LIBELLE_ROLE[utilisateur.role]}</p>
           </div>
+          <button
+            type="button"
+            onClick={() => setMotDePasse(true)}
+            title="Changer mon mot de passe"
+            className="hidden items-center gap-1 rounded-lg px-3 py-2 text-sm text-cdc-50 hover:bg-cdc-800 sm:flex"
+          >
+            <KeyRound className="h-4 w-4" /> <span className="hidden lg:inline">Mot de passe</span>
+          </button>
           <button
             type="button"
             onClick={() => setConfirmerSortie(true)}
@@ -101,6 +115,16 @@ export default function Gabarit() {
               ))}
               <button
                 type="button"
+                onClick={() => {
+                  setMenuOuvert(false);
+                  setMotDePasse(true);
+                }}
+                className="flex items-center gap-2 px-3 py-3 text-sm text-cdc-50"
+              >
+                <KeyRound className="h-4 w-4" /> Changer mon mot de passe
+              </button>
+              <button
+                type="button"
                 onClick={() => setConfirmerSortie(true)}
                 className="flex items-center gap-2 px-3 py-3 text-sm text-cdc-50"
               >
@@ -126,6 +150,18 @@ export default function Gabarit() {
         }}
         onAnnuler={() => setConfirmerSortie(false)}
       />
+
+      {motDePasse && (
+        <Fenetre titre="Changer mon mot de passe" onFermer={() => setMotDePasse(false)}>
+          <FormulaireMotDePasse
+            onAnnuler={() => setMotDePasse(false)}
+            onTermine={() => {
+              setMotDePasse(false);
+              notifier('succes', 'Mot de passe changé. Vos autres sessions ont été fermées.');
+            }}
+          />
+        </Fenetre>
+      )}
     </div>
   );
 }
