@@ -159,6 +159,7 @@ export class SituationService {
     const mois = new Map<string, Cumul>();
     const statuts = new Map<string, Cumul>();
     const zones = new Map<string, Cumul>();
+    const corps = new Map<string, Cumul>();
 
     for (const l of lignes) {
       const net = enCentimes(l.net);
@@ -186,6 +187,7 @@ export class SituationService {
       ajouter(obtenir(mois, l.dateOrdre.slice(0, 7), cumulVide));
       ajouter(obtenir(statuts, l.statut, cumulVide));
       ajouter(obtenir(zones, l.zone, cumulVide));
+      ajouter(obtenir(corps, l.corps, cumulVide));
     }
 
     // Exercice choisi : les 12 mois apparaissent, même sans mission
@@ -214,6 +216,7 @@ export class SituationService {
         totalAnnexes: enDirhams(annexes),
         parStatut: Object.fromEntries([...statuts].map(([k, c]) => [k, sortie(c)])),
         parZone: Object.fromEntries([...zones].map(([k, c]) => [k, sortie(c)])),
+        parCorps: Object.fromEntries([...corps].map(([k, c]) => [k, sortie(c)])),
       },
       parAgent: [...agents.values()]
         .sort((a, b) => b.net - a.net)

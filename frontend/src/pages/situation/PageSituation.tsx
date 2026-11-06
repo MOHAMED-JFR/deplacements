@@ -27,7 +27,8 @@ import { modePdf, parametresUrl, useDiffere, useSignalPdf } from '../../hooks';
 import { useReferentiels } from '../../referentiels';
 import type { StatutOrdre } from '../../types';
 import ChoixFonctionnaire, { type AgentChoisi } from '../ordres/ChoixFonctionnaire';
-import GraphiqueMensuel, { nomMois } from './GraphiqueMensuel';
+import { nomMois } from './GraphiqueMensuel';
+import GraphiquesSituation from './GraphiquesSituation';
 import ImpressionSituation from './ImpressionSituation';
 
 export interface Cumul {
@@ -62,7 +63,14 @@ export interface LigneRegistre {
 }
 
 export interface Situation {
-  resume: Cumul & { nbAgents: number; totalSejour: string; totalAnnexes: string };
+  resume: Cumul & {
+    nbAgents: number;
+    totalSejour: string;
+    totalAnnexes: string;
+    parStatut: Partial<Record<'enregistre' | 'vise' | 'regle', Cumul>>;
+    parZone: Partial<Record<'interieur' | 'etranger', Cumul>>;
+    parCorps: Partial<Record<'fonctionnaire' | 'magistrat', Cumul>>;
+  };
   parAgent: (Cumul & { agent: string; ppr: string; grade: string; corps: string; juridiction: string })[];
   parJuridiction: (Cumul & { juridiction: string; nbAgents: number })[];
   parMois: (Cumul & { mois: string })[];
@@ -351,6 +359,8 @@ export default function PageSituation() {
               detail={<>{r!.nbAgents} agent(s) • {r!.nbJours} jour(s) cumulé(s)</>} />
           </section>
 
+          <GraphiquesSituation s={s!} />
+
           {/* Onglets */}
           <div className="no-print flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-sm [scrollbar-width:none]" role="tablist">
             {ONGLETS.map((o) => (
@@ -436,18 +446,11 @@ export default function PageSituation() {
               />
             )}
             {onglet === 'mois' && (
-              <>
-                <div className="border-b border-slate-100 px-4 pt-3 pb-1">
-                  <h2 className="text-sm font-semibold text-slate-800">Montant net liquidé par mois (DH)</h2>
-                  <p className="text-xs text-slate-500">Mois de l’ordre de mission. Survolez une colonne pour le détail.</p>
-                </div>
-                <div className="px-2 py-3 sm:px-4"><GraphiqueMensuel donnees={s.parMois} /></div>
-                <TableauCumuls
-                  titre="Détail mensuel"
-                  colonnes={['Mois']}
-                  lignes={s.parMois.map((m) => ({ cle: m.mois, texteTri: m.mois, cellules: [nomMois(m.mois)], c: m }))}
-                />
-              </>
+              <TableauCumuls
+                titre="Détail mensuel"
+                colonnes={['Mois']}
+                lignes={s.parMois.map((m) => ({ cle: m.mois, texteTri: m.mois, cellules: [nomMois(m.mois)], c: m }))}
+              />
             )}
           </section>
         </div>
