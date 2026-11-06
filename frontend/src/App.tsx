@@ -1,0 +1,58 @@
+import { LoaderCircle } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Navigate, Route, Routes } from 'react-router';
+import { useAuth } from './auth';
+import Gabarit from './composants/Gabarit';
+import Connexion from './pages/Connexion';
+import EnConstruction from './pages/EnConstruction';
+import PageImpression from './pages/ordres/impression/PageImpression';
+import PageDetailOrdre from './pages/ordres/PageDetailOrdre';
+import PageOrdres from './pages/ordres/PageOrdres';
+import PageSituation from './pages/situation/PageSituation';
+import PageFonctionnaires from './pages/fonctionnaires/PageFonctionnaires';
+
+/** Affiche la page seulement si l'utilisateur est connecté (et a la permission demandée). */
+function Protege({ permission, children }: { permission?: string; children: ReactNode }) {
+  const { utilisateur, chargement, peut } = useAuth();
+
+  if (chargement) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-cdc-700">
+        <LoaderCircle className="h-8 w-8 animate-spin" />
+      </div>
+    );
+  }
+  if (!utilisateur) return <Navigate to="/connexion" replace />;
+  if (permission && !peut(permission)) {
+    return <EnConstruction titre="Accès refusé" />;
+  }
+  return children;
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/connexion" element={<Connexion />} />
+      {/* Documents officiels : page A4 sans le menu de l'application */}
+      <Route
+        path="/ordres/:uid/imprimer/:document"
+        element={<Protege permission="ordres.imprimer"><PageImpression /></Protege>}
+      />
+      <Route
+        element={
+          <Protege>
+            <Gabarit />
+          </Protege>
+        }
+      >
+        <Route index element={<Protege permission="ordres.voir"><PageOrdres /></Protege>} />
+        <Route path="ordres/:uid" element={<Protege permission="ordres.voir"><PageDetailOrdre /></Protege>} />
+        <Route path="fonctionnaires" element={<Protege permission="fonctionnaires.voir"><PageFonctionnaires /></Protege>} />
+        <Route path="situation" element={<Protege permission="situation.voir"><PageSituation /></Protege>} />
+        <Route path="parametres" element={<Protege permission="utilisateurs.gerer"><EnConstruction titre="Paramètres & permissions" /></Protege>} />
+        <Route path="journal" element={<Protege permission="journal.voir"><EnConstruction titre="Journal d’audit" /></Protege>} />
+        <Route path="*" element={<EnConstruction titre="Page introuvable" />} />
+      </Route>
+    </Routes>
+  );
+}

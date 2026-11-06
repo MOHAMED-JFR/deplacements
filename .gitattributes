@@ -1,0 +1,7 @@
+# Fins de ligne identiques sous Windows et Linux
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.xlsx binary
+*.pdf binary

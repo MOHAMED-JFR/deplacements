@@ -1,0 +1,376 @@
+// Cour des comptes - Indemnités de déplacement
+// Après toute modification : npx prisma migrate dev --name <description>
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum RoleCode {
+  admin
+  responsable_admin
+  responsable
+}
+
+enum TypeJuridiction {
+  siege
+  crc
+}
+
+enum Corps {
+  fonctionnaire
+  magistrat
+}
+
+enum Zone {
+  interieur
+  etranger
+}
+
+enum ModeCalcul {
+  par_taux
+  par_jour
+}
+
+enum SituationFamiliale {
+  celibataire
+  marie
+  divorce
+  veuf
+}
+
+enum ModeReglement {
+  virement
+  cheque
+}
+
+/// Enregistrer = verrouiller (même action). Pour corriger : supprimer avec motif puis refaire.
+enum StatutOrdre {
+  brouillon
+  enregistre
+  vise
+  regle
+}
+
+enum MoyenTransport {
+  voiture_service
+  vehicule_personnel
+  train
+  avion
+  autocar
+  autre
+}
+
+// ───────────────────── Accès & droits ─────────────────────
+
+model Role {
+  id           Int              @id @default(autoincrement())
+  code         RoleCode         @unique
+  libelle      String           @db.VarChar(120)
+  permissions  RolePermission[]
+  utilisateurs Utilisateur[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id           Int                     @id @default(autoincrement())
+  code         String                  @unique @db.VarChar(60)
+  libelle      String                  @db.VarChar(160)
+  roles        RolePermission[]
+  utilisateurs UtilisateurPermission[]
+
+  @@map("permissions")
+}
+
+/// Droits par défaut d'un rôle
+model RolePermission {
+  roleId       Int        @map("role_id")
+  permissionId Int        @map("permission_id")
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permission")
+}
+
+/// Droits supplémentaires accordés à un compte précis par l'admin (ex : régisseur → ordres.regler)
+model UtilisateurPermission {
+  utilisateurId Int         @map("utilisateur_id")
+  permissionId  Int         @map("permission_id")
+  utilisateur   Utilisateur @relation(fields: [utilisateurId], references: [id], onDelete: Cascade)
+  permission    Permission  @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([utilisateurId, permissionId])
+  @@map("utilisateur_permission")
+}
+
+// ───────────────────── Organisation ─────────────────────
+
+/// Siège de la Cour des comptes + Cours régionales des comptes (CRC)
+model Juridiction {
+  id             Int             @id @default(autoincrement())
+  code           String          @unique @db.VarChar(30)
+  nom            String          @db.VarChar(160)
+  ville          String          @db.VarChar(80)
+  type           TypeJuridiction
+  actif          Boolean         @default(true)
+  services       Service[]
+  fonctionnaires Fonctionnaire[]
+  utilisateurs   Utilisateur[]
+  ordres         OrdreMission[]
+  compteurs      CompteurNumero[]
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  @@map("juridictions")
+}
+
+/// Chambre / section / groupe
+model Service {
+  id             Int             @id @default(autoincrement())
+  juridictionId  Int             @map("juridiction_id")
+  nom            String          @db.VarChar(160)
+  actif          Boolean         @default(true)
+  juridiction    Juridiction     @relation(fields: [juridictionId], references: [id])
+  fonctionnaires Fonctionnaire[]
+
+  @@unique([juridictionId, nom])
+  @@map("services")
+}
+
+// ───────────────────── Grades & barème ─────────────────────
+
+model Grade {
+  id             Int             @id @default(autoincrement())
+  code           String          @unique @db.VarChar(40)
+  libelle        String          @db.VarChar(160)
+  corps          Corps
+  ordreAffichage Int             @default(0) @map("ordre_affichage")
+  actif          Boolean         @default(true)
+  baremes        Bareme[]
+  fonctionnaires Fonctionnaire[]
+  ordres         OrdreMission[]
+
+  @@map("grades")
+}
+
+/// Barème historisé : un nouveau texte = une nouvelle ligne avec sa date d'effet.
+model Bareme {
+  id             Int        @id @default(autoincrement())
+  gradeId        Int        @map("grade_id")
+  zone           Zone
+  mode           ModeCalcul
+  montant        Decimal    @db.Decimal(10, 2)
+  dateDebut      DateTime   @map("date_debut") @db.Date
+  dateFin        DateTime?  @map("date_fin") @db.Date
+  referenceTexte String?    @map("reference_texte") @db.VarChar(255)
+  grade          Grade      @relation(fields: [gradeId], references: [id])
+  createdAt      DateTime   @default(now()) @map("created_at")
+
+  @@unique([gradeId, zone, dateDebut])
+  @@map("baremes")
+}
+
+// ───────────────────── Personnel ─────────────────────
+
+model Fonctionnaire {
+  id                 Int                 @id @default(autoincrement())
+  ppr                String              @unique @db.VarChar(20)
+  cin                String              @unique @db.VarChar(20)
+  nom                String              @db.VarChar(80)
+  prenom             String              @db.VarChar(80)
+  gradeId            Int                 @map("grade_id")
+  juridictionId      Int                 @map("juridiction_id")
+  serviceId          Int?                @map("service_id")
+  residence          String?             @db.VarChar(80)
+  situationFamiliale SituationFamiliale? @map("situation_familiale")
+  rib                String?             @db.VarChar(24)
+  actif              Boolean             @default(true)
+  grade              Grade               @relation(fields: [gradeId], references: [id])
+  juridiction        Juridiction         @relation(fields: [juridictionId], references: [id])
+  service            Service?            @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  ordres             OrdreMission[]
+  compte             Utilisateur?
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+  deletedAt          DateTime?           @map("deleted_at")
+
+  @@index([nom, prenom])
+  @@map("fonctionnaires")
+}
+
+model Utilisateur {
+  id                  Int                     @id @default(autoincrement())
+  identifiant         String                  @unique @db.VarChar(60)
+  nomComplet          String                  @map("nom_complet") @db.VarChar(160)
+  motDePasse          String                  @map("mot_de_passe") @db.VarChar(255) // argon2id
+  roleId              Int                     @map("role_id")
+  /// Obligatoire pour le rôle "responsable" : limite l'accès à cette juridiction
+  juridictionId       Int?                    @map("juridiction_id")
+  fonctionnaireId     Int?                    @unique @map("fonctionnaire_id")
+  actif               Boolean                 @default(true)
+  tentativesEchouees  Int                     @default(0) @map("tentatives_echouees")
+  bloqueJusqua        DateTime?               @map("bloque_jusqua")
+  derniereConnexionLe DateTime?               @map("derniere_connexion_le")
+  role                Role                    @relation(fields: [roleId], references: [id])
+  juridiction         Juridiction?            @relation(fields: [juridictionId], references: [id])
+  fonctionnaire       Fonctionnaire?          @relation(fields: [fonctionnaireId], references: [id], onDelete: SetNull)
+  permissions         UtilisateurPermission[]
+  journal             JournalAudit[]
+  ordresCrees         OrdreMission[]          @relation("OrdreCreePar")
+  ordresEnregistres   OrdreMission[]          @relation("OrdreEnregistrePar")
+  ordresVises         OrdreMission[]          @relation("OrdreVisePar")
+  ordresRegles        OrdreMission[]          @relation("OrdreReglePar")
+  ordresSupprimes     OrdreMission[]          @relation("OrdreSupprimePar")
+  createdAt           DateTime                @default(now()) @map("created_at")
+  updatedAt           DateTime                @updatedAt @map("updated_at")
+
+  @@map("utilisateurs")
+}
+
+// ───────────────────── Ordres de mission ─────────────────────
+
+model Pays {
+  id      Int            @id @default(autoincrement())
+  codeIso String         @unique @map("code_iso") @db.Char(2)
+  nom     String         @db.VarChar(100)
+  ordres  OrdreMission[]
+
+  @@map("pays")
+}
+
+/// Numéro d'affichage : repart à 1 chaque année, propre à chaque juridiction
+model CompteurNumero {
+  juridictionId Int         @map("juridiction_id")
+  annee         Int         @db.SmallInt
+  dernierNumero Int         @default(0) @map("dernier_numero")
+  juridiction   Juridiction @relation(fields: [juridictionId], references: [id])
+
+  @@id([juridictionId, annee])
+  @@map("compteurs_numero")
+}
+
+model OrdreMission {
+  id                 Int            @id @default(autoincrement())
+  /// Identifiant non devinable utilisé dans les URL
+  uid                String         @unique @db.Char(26)
+  /// N° d'affichage, attribué à l'enregistrement. Ex : 42/2026-CRC-CASA
+  numero             String?        @unique @db.VarChar(60)
+  /// N° de traçabilité, unique dans tout le système et jamais réutilisé. Ex : OM-2026-000123
+  numeroTracabilite  String?        @unique @map("numero_tracabilite") @db.VarChar(30)
+  annee              Int            @db.SmallInt
+  juridictionId      Int            @map("juridiction_id")
+  fonctionnaireId    Int            @map("fonctionnaire_id")
+  /// Grade au moment de la mission (copie)
+  gradeId            Int            @map("grade_id")
+  dateOrdre          DateTime       @map("date_ordre") @db.Date
+  zone               Zone
+  paysId             Int?           @map("pays_id")
+  objet              String         @db.Text
+  modeReglement      ModeReglement  @map("mode_reglement")
+  statut             StatutOrdre    @default(brouillon)
+  totalSejour        Decimal        @default(0) @map("total_sejour") @db.Decimal(12, 2)
+  totalTransport     Decimal        @default(0) @map("total_transport") @db.Decimal(12, 2)
+  totalAnnexes       Decimal        @default(0) @map("total_annexes") @db.Decimal(12, 2)
+  totalNet           Decimal        @default(0) @map("total_net") @db.Decimal(12, 2)
+
+  creeParId          Int            @map("cree_par")
+  enregistreParId    Int?           @map("enregistre_par")
+  enregistreLe       DateTime?      @map("enregistre_le")
+  viseParId          Int?           @map("vise_par")
+  viseLe             DateTime?      @map("vise_le")
+  regleParId         Int?           @map("regle_par")
+  regleLe            DateTime?      @map("regle_le")
+  supprimeParId      Int?           @map("supprime_par")
+  deletedAt          DateTime?      @map("deleted_at")
+  motifSuppression   String?        @map("motif_suppression") @db.VarChar(500)
+
+  juridiction        Juridiction    @relation(fields: [juridictionId], references: [id])
+  fonctionnaire      Fonctionnaire  @relation(fields: [fonctionnaireId], references: [id])
+  grade              Grade          @relation(fields: [gradeId], references: [id])
+  pays               Pays?          @relation(fields: [paysId], references: [id])
+  creePar            Utilisateur    @relation("OrdreCreePar", fields: [creeParId], references: [id])
+  enregistrePar      Utilisateur?   @relation("OrdreEnregistrePar", fields: [enregistreParId], references: [id])
+  visePar            Utilisateur?   @relation("OrdreVisePar", fields: [viseParId], references: [id])
+  reglePar           Utilisateur?   @relation("OrdreReglePar", fields: [regleParId], references: [id])
+  supprimePar        Utilisateur?   @relation("OrdreSupprimePar", fields: [supprimeParId], references: [id])
+  deplacements       Deplacement[]
+
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  @@index([juridictionId, annee])
+  @@index([statut, dateOrdre])
+  @@map("ordres_mission")
+}
+
+/// Étapes d'un ordre de mission (un ordre peut contenir plusieurs déplacements)
+model Deplacement {
+  id               Int            @id @default(autoincrement())
+  ordreMissionId   Int            @map("ordre_mission_id")
+  numeroEtape      Int            @map("numero_etape") @db.SmallInt
+  lieuDepart       String         @map("lieu_depart") @db.VarChar(120)
+  destination      String         @db.VarChar(120)
+  /// Heures au pas de 15 minutes
+  departLe         DateTime       @map("depart_le")
+  retourLe         DateTime       @map("retour_le")
+  moyenTransport   MoyenTransport @map("moyen_transport")
+  immatriculation  String?        @db.VarChar(30)
+  objet            String?        @db.VarChar(255)
+
+  // Résultat du calcul, copié pour que les anciens dossiers ne changent jamais
+  nbTaux           Int            @default(0) @map("nb_taux") @db.SmallInt
+  nbJours          Int            @default(0) @map("nb_jours") @db.SmallInt
+  modeCalcul       ModeCalcul     @map("mode_calcul")
+  montantUnitaire  Decimal        @map("montant_unitaire") @db.Decimal(10, 2)
+  montantSejour    Decimal        @default(0) @map("montant_sejour") @db.Decimal(12, 2)
+  montantTransport Decimal        @default(0) @map("montant_transport") @db.Decimal(12, 2)
+  montantAnnexes   Decimal        @default(0) @map("montant_annexes") @db.Decimal(12, 2)
+
+  ordreMission     OrdreMission   @relation(fields: [ordreMissionId], references: [id], onDelete: Cascade)
+
+  @@unique([ordreMissionId, numeroEtape])
+  @@index([departLe])
+  @@map("deplacements")
+}
+
+// ───────────────────── Sessions ─────────────────────
+
+/// Sessions de connexion côté serveur (gérées par src/session.ts). Le cookie ne contient que session_id.
+model SessionHttp {
+  sessionId String  @id @map("session_id") @db.VarChar(128)
+  /// Date d'expiration (secondes depuis 1970)
+  expires   Int     @db.UnsignedInt
+  data      String? @db.MediumText
+
+  @@index([expires])
+  @@map("sessions")
+}
+
+// ───────────────────── Audit ─────────────────────
+
+/// Journal en ajout seul : l'application n'offre ni modification ni suppression.
+model JournalAudit {
+  id            Int          @id @default(autoincrement())
+  utilisateurId Int?         @map("utilisateur_id")
+  action        String       @db.VarChar(60)
+  entite        String?      @db.VarChar(60)
+  entiteId      Int?         @map("entite_id")
+  details       Json?
+  ip            String?      @db.VarChar(45)
+  userAgent     String?      @map("user_agent") @db.VarChar(255)
+  createdAt     DateTime     @default(now()) @map("created_at")
+  utilisateur   Utilisateur? @relation(fields: [utilisateurId], references: [id], onDelete: SetNull)
+
+  @@index([entite, entiteId])
+  @@index([createdAt])
+  @@map("journal_audit")
+}

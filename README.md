@@ -1,0 +1,68 @@
+# Cour des comptes — Indemnités de déplacement
+
+Application intranet de gestion des ordres de mission et des indemnités de déplacement (intérieur et étranger).
+
+## Technologies
+
+| Partie | Outil |
+|---|---|
+| Écrans | React 19 + TypeScript + Vite + Tailwind CSS (`frontend/`) |
+| Serveur | NestJS 12 + TypeScript (`backend/`) |
+| Base de données | MySQL 8.4 via Prisma 7 (`backend/prisma/schema.prisma`) |
+| Tests | Vitest (`backend/src/**/*.spec.ts`) |
+
+## Démarrer en développement
+
+Prérequis : Node.js 22 ou plus, MySQL démarré (Laragon → *Start All*).
+
+```bash
+npm install                 # une seule fois, depuis la racine
+cp backend/.env.example backend/.env   # puis remplir les valeurs
+npm run db:migrate          # crée les tables
+npm run db:seed             # grades, barème, juridictions, rôles, compte admin.national
+npm run dev                 # serveur (port 3000) + écrans (http://localhost:5173)
+```
+
+## Commandes utiles
+
+| Commande | Rôle |
+|---|---|
+| `npm test` | Tests du calcul (taux, jours, montants) |
+| `npm run test:api` | Tests de l'API complète sur la base `indemnites_test` (droits, cycle des ordres, numérotation) |
+| `npm run db:demo` | Développement uniquement : 60 agents fictifs + compte `responsable.casa` |
+| `npm run build` | Compile le tout pour la production |
+| `npm start` | Lance la version compilée (sert aussi les écrans) |
+| `cd backend && npx prisma migrate dev --name <nom>` | Après une modification du schéma de la base |
+| `cd backend && npx prisma studio` | Explorer la base dans le navigateur |
+
+## Où se trouve quoi
+
+- **Règles des 3 taux** : `backend/src/indemnites/regles-taux.ts`
+- **Calcul des taux / jours** : `backend/src/indemnites/calculateur-taux.ts`
+- **Calcul d'un ordre complet (plusieurs étapes, plafond 3 taux/jour)** : `backend/src/indemnites/calcul-ordre.ts`
+- **Ordres de mission (numérotation, visa, règlement, suppression)** : `backend/src/ordres/`
+- **Connexion, droits** : `backend/src/auth/` — sessions stockées en base via Prisma : `backend/src/session.ts`
+- **Situation et export Excel** : `backend/src/situation/`
+- **Documents imprimables (OM, état des sommes dues)** : `frontend/src/pages/ordres/impression/`
+- **Données de départ (barème, grades, juridictions)** : `backend/prisma/seed.ts`
+
+## Règles importantes
+
+- Toutes les routes du serveur exigent une connexion, sauf celles marquées `@Public()`.
+- Une action protégée se déclare avec `@Permission('ordres.viser')`.
+- Le rôle `responsable` ne voit que sa juridiction.
+- Cycle d'un ordre : brouillon → enregistré (verrouillé, numéroté) → visé → réglé (par le régisseur).
+- Pour corriger un ordre enregistré : suppression avec motif, puis nouvel ordre. Un ordre réglé ne se supprime pas.
+- Deux numéros : affichage `42/2026-CRC-CASA` (repart à 1 par juridiction et par année) et traçabilité `OM-2026-000123` (unique).
+- Un agent ne peut pas avoir deux ordres enregistrés qui se chevauchent (anti double paiement).
+- Les dates/heures sont des heures marocaines « murales », saisies au pas de 15 minutes.
+
+## Dépendances : alerte connue et acceptée
+
+`npm audit` signale `uuid` < 11.1.1 (sévérité modérée), utilisé par `exceljs`. La faille ne concerne que `uuid` v3/v5/v6 appelé avec un tampon ; `exceljs` n'appelle que `uuidv4()` sans tampon : sans effet ici. À revérifier à chaque mise à jour d'`exceljs`.
+
+## Production (checklist)
+
+- `NODE_ENV=production`, `SESSION_SECRET` long et aléatoire, compte MySQL dédié (pas `root`).
+- Servir en HTTPS derrière Nginx ou IIS (le serveur écoute seulement sur 127.0.0.1).
+- Sauvegarde quotidienne de la base MySQL, avec un test de restauration régulier.

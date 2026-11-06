@@ -1,0 +1,25 @@
+{
+  "name": "indemnites-deplacement",
+  "private": true,
+  "description": "Cour des comptes - Gestion des indemnités de déplacement",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n serveur,web -c green,cyan \"cd backend && nest start --watch\" \"cd frontend && vite\"",
+    "build": "cd frontend && tsc --noEmit && vite build && cd ../backend && nest build",
+    "start": "cd backend && node dist/main.js",
+    "test": "cd backend && vitest run",
+    "db:migrate": "cd backend && prisma migrate deploy",
+    "db:seed": "cd backend && prisma db seed",
+    "db:demo": "cd backend && tsx prisma/demo.ts",
+    "test:api": "cd backend && vitest run --config ./vitest.config.e2e.ts"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

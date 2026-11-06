@@ -1,0 +1,324 @@
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import argon2 from 'argon2';
+import request from 'supertest';
+import { AppModule } from '../src/app.module.js';
+import { configurerApp } from '../src/configurer-app.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+
+/**
+ * Tests de bout en bout de l'API, avec la même configuration de sécurité que le vrai serveur.
+ * Rien n'est effacé : chaque lancement crée ses propres juridictions, agents et comptes
+ * avec un suffixe unique (les numéros d'ordre repartent donc à 1 à chaque lancement).
+ *
+ * Comptes créés :
+ *  - resp.admin : responsable_admin (crée, vise, mais ne règle pas)
+ *  - regisseur  : responsable_admin + droit "ordres.regler" accordé individuellement
+ *  - resp.casa  : responsable limité à la juridiction de test A (lecture seule)
+ */
+
+const MDP = 'Mot-De-Passe-Test-1';
+const H = { 'X-Requested-With': 'cdc' };
+const RUN = Date.now().toString(36).slice(-6).toUpperCase();
+const CODE_A = `TA-${RUN}`;
+const CODE_B = `TB-${RUN}`;
+
+let app: NestExpressApplication;
+let fermer: () => Promise<void>;
+let prisma: PrismaService;
+const ids = { a: 0, b: 0, agentA: 0, autreA: 0, agentB: 0 };
+const sessions = {} as Record<'admin' | 'respAdmin' | 'regisseur' | 'respA', ReturnType<typeof request.agent>>;
+
+async function connecter(identifiant: string, motDePasse = MDP) {
+  const agent = request.agent(app.getHttpServer());
+  await agent.post('/api/auth/connexion').set(H).send({ identifiant, motDePasse }).expect(200);
+  return agent;
+}
+
+function ordre(fonctionnaireId: number, etapes: { departLe: string; retourLe: string; montantAnnexes?: string }[]) {
+  return {
+    fonctionnaireId,
+    dateOrdre: '2026-04-10',
+    zone: 'interieur',
+    objet: 'Mission de contrôle sur place',
+    modeReglement: 'virement',
+    etapes: etapes.map((e) => ({
+      lieuDepart: 'Casablanca',
+      destination: 'Tanger',
+      moyenTransport: 'voiture_service',
+      montantAnnexes: '0',
+      ...e,
+    })),
+  };
+}
+
+beforeAll(async () => {
+  const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  app = module.createNestApplication<NestExpressApplication>();
+  ({ fermer } = configurerApp(app));
+  await app.init();
+  prisma = app.get(PrismaService);
+
+  // Juridictions propres à ce lancement
+  ids.a = (await prisma.juridiction.create({ data: { code: CODE_A, nom: `Test A ${RUN}`, ville: 'Casablanca', type: 'crc' } })).id;
+  ids.b = (await prisma.juridiction.create({ data: { code: CODE_B, nom: `Test B ${RUN}`, ville: 'Rabat', type: 'siege' } })).id;
+
+  const echelle10 = (await prisma.grade.findUniqueOrThrow({ where: { code: 'ECHELLE_10' } })).id;
+  const base = parseInt(RUN, 36) % 900_000;
+  const nouvelAgent = async (n: number, juridictionId: number) => {
+    const ppr = String(9_000_000 + ((base * 3 + n) % 999_999));
+    return (await prisma.fonctionnaire.create({
+      data: { ppr, cin: `T${ppr}`, nom: 'TEST', prenom: `Agent ${n}`, gradeId: echelle10, juridictionId },
+    })).id;
+  };
+  ids.agentA = await nouvelAgent(0, ids.a);
+  ids.autreA = await nouvelAgent(1, ids.a);
+  ids.agentB = await nouvelAgent(2, ids.b);
+
+  // Comptes propres à ce lancement
+  const hash = await argon2.hash(MDP, { type: argon2.argon2id });
+  const role = (code: 'responsable_admin' | 'responsable') => prisma.role.findUniqueOrThrow({ where: { code } });
+  const respAdmin = await role('responsable_admin');
+  await prisma.utilisateur.create({ data: { identifiant: `resp.admin.${RUN}`, nomComplet: 'Resp Admin', motDePasse: hash, roleId: respAdmin.id } });
+  await prisma.utilisateur.create({
+    data: { identifiant: `resp.a.${RUN}`, nomComplet: 'Resp A', motDePasse: hash, roleId: (await role('responsable')).id, juridictionId: ids.a },
+  });
+  const regisseur = await prisma.utilisateur.create({
+    data: { identifiant: `regisseur.${RUN}`, nomComplet: 'Régisseur', motDePasse: hash, roleId: respAdmin.id },
+  });
+  const regler = await prisma.permission.findUniqueOrThrow({ where: { code: 'ordres.regler' } });
+  await prisma.utilisateurPermission.create({ data: { utilisateurId: regisseur.id, permissionId: regler.id } });
+
+  // Une connexion par compte (la connexion est limitée à 10 essais / minute)
+  sessions.admin = await connecter('admin.national', 'Admin-Test-2026');
+  sessions.respAdmin = await connecter(`resp.admin.${RUN}`);
+  sessions.regisseur = await connecter(`regisseur.${RUN}`);
+  sessions.respA = await connecter(`resp.a.${RUN}`);
+});
+
+afterAll(async () => {
+  await app?.close();
+  await fermer?.();
+});
+
+describe('Sécurité générale', () => {
+  it('refuse l’accès sans connexion', async () => {
+    await request(app.getHttpServer()).get('/api/ordres-mission').expect(401);
+    await request(app.getHttpServer()).get('/api/fonctionnaires').expect(401);
+  });
+
+  it('refuse une modification sans l’en-tête anti-CSRF', async () => {
+    await sessions.admin.post('/api/ordres-mission').send(ordre(ids.agentA, [])).expect(403);
+  });
+
+  it('ne révèle pas si un identifiant existe', async () => {
+    const a = await request(app.getHttpServer()).post('/api/auth/connexion').set(H).send({ identifiant: `inconnu.${RUN}`, motDePasse: 'x' });
+    const b = await request(app.getHttpServer()).post('/api/auth/connexion').set(H).send({ identifiant: `resp.a.${RUN}`, motDePasse: 'faux' });
+    expect(a.status).toBe(401);
+    expect(b.status).toBe(401);
+    expect(a.body.message).toBe(b.body.message);
+  });
+
+  it('cache la technologie du serveur', async () => {
+    const r = await request(app.getHttpServer()).get('/api/sante').expect(200);
+    expect(r.headers['x-powered-by']).toBeUndefined();
+    expect(r.headers['content-security-policy']).toBeDefined();
+  });
+});
+
+describe('Ordres de mission : cycle complet', () => {
+  let uid = '';
+
+  it('calcule en direct sans rien enregistrer', async () => {
+    const avant = await prisma.ordreMission.count();
+    const r = await sessions.admin
+      .post('/api/ordres-mission/simulation')
+      .set(H)
+      .send({ fonctionnaireId: ids.agentA, zone: 'interieur', etapes: [{ departLe: '2026-04-11T05:00', retourLe: '2026-04-11T21:00', montantAnnexes: '50' }] })
+      .expect(200);
+    expect(r.body.nbTaux).toBe(3);
+    expect(r.body.totalNet).toBe('230.00'); // 3 taux × 60 DH + 50 DH de frais
+    expect(await prisma.ordreMission.count()).toBe(avant);
+  });
+
+  it('crée un brouillon sans numéro, modifiable', async () => {
+    const r = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-04-11T09:00', retourLe: '2026-04-11T14:00' }])).expect(201);
+    expect(r.body.statut).toBe('brouillon');
+    expect(r.body.numero).toBeNull();
+    expect(r.body.totalNet).toBe('60.00');
+    uid = r.body.uid;
+
+    const m = await sessions.respAdmin.put(`/api/ordres-mission/${uid}`).set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-04-11T05:00', retourLe: '2026-04-11T21:00' }])).expect(200);
+    expect(m.body.totalNet).toBe('180.00');
+  });
+
+  it('enregistre : verrouille et attribue les deux numéros', async () => {
+    const r = await sessions.respAdmin.post(`/api/ordres-mission/${uid}/enregistrer`).set(H).expect(200);
+    expect(r.body.statut).toBe('enregistre');
+    expect(r.body.numero).toBe(`1/2026-${CODE_A}`);
+    expect(r.body.numeroTracabilite).toMatch(/^OM-2026-\d{6}$/);
+  });
+
+  it('refuse toute modification après enregistrement', async () => {
+    await sessions.respAdmin.put(`/api/ordres-mission/${uid}`).set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-04-11T05:00', retourLe: '2026-04-11T22:00' }])).expect(409);
+  });
+
+  it('refuse un second ordre qui chevauche le premier (double paiement)', async () => {
+    const r = await sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-04-11T18:00', retourLe: '2026-04-12T10:00' }])).expect(409);
+    expect(r.body.message).toContain(`1/2026-${CODE_A}`);
+  });
+
+  it('numérote par juridiction (chaque juridiction repart à 1)', async () => {
+    const a2 = await sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H)
+      .send(ordre(ids.autreA, [{ departLe: '2026-04-11T05:00', retourLe: '2026-04-11T21:00' }])).expect(201);
+    const b1 = await sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H)
+      .send(ordre(ids.agentB, [{ departLe: '2026-04-11T05:00', retourLe: '2026-04-11T21:00' }])).expect(201);
+    expect(a2.body.numero).toBe(`2/2026-${CODE_A}`);
+    expect(b1.body.numero).toBe(`1/2026-${CODE_B}`);
+    expect(a2.body.numeroTracabilite).not.toBe(b1.body.numeroTracabilite);
+  });
+
+  it('réglé seulement après visa, et seulement par le régisseur', async () => {
+    await sessions.regisseur.post(`/api/ordres-mission/${uid}/regler`).set(H).expect(409); // pas encore visé
+    await sessions.respAdmin.post(`/api/ordres-mission/${uid}/viser`).set(H).expect(200);
+    await sessions.respAdmin.post(`/api/ordres-mission/${uid}/regler`).set(H).expect(403); // pas régisseur
+    const r = await sessions.regisseur.post(`/api/ordres-mission/${uid}/regler`).set(H).expect(200);
+    expect(r.body.statut).toBe('regle');
+    await sessions.regisseur.post(`/api/ordres-mission/${uid}/regler`).set(H).expect(409); // déjà réglé
+  });
+
+  it('suppression : motif obligatoire, interdite si réglé, tracée dans le journal', async () => {
+    await sessions.respAdmin.delete(`/api/ordres-mission/${uid}`).set(H).send({ motif: 'Erreur de saisie' }).expect(403);
+
+    const brouillon = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-05-02T05:00', retourLe: '2026-05-02T21:00' }])).expect(201);
+    const u = brouillon.body.uid;
+    await sessions.respAdmin.delete(`/api/ordres-mission/${u}`).set(H).send({}).expect(400);
+    await sessions.respAdmin.delete(`/api/ordres-mission/${u}`).set(H).send({ motif: 'Erreur de saisie' }).expect(204);
+    await sessions.respAdmin.get(`/api/ordres-mission/${u}`).expect(404);
+
+    const trace = await prisma.journalAudit.findFirst({
+      where: { action: 'om.supprimer', entiteId: brouillon.body.id },
+    });
+    expect(trace?.details).toMatchObject({ motif: 'Erreur de saisie' });
+  });
+});
+
+describe('Impression des documents officiels', () => {
+  it('refuse un brouillon, trace l’impression d’un ordre enregistré', async () => {
+    const brouillon = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentB, [{ departLe: '2026-07-01T05:00', retourLe: '2026-07-01T21:00' }])).expect(201);
+    await sessions.respAdmin.post(`/api/ordres-mission/${brouillon.body.uid}/impression`).set(H)
+      .send({ document: 'ordre_mission' }).expect(409);
+
+    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle' } });
+    await sessions.respAdmin.post(`/api/ordres-mission/${o.uid}/impression`).set(H).send({ document: 'inconnu' }).expect(400);
+    await sessions.respAdmin.post(`/api/ordres-mission/${o.uid}/impression`).set(H)
+      .send({ document: 'etat_sommes_dues' }).expect(204);
+
+    const trace = await prisma.journalAudit.findFirst({ where: { action: 'om.imprimer', entiteId: o.id } });
+    expect(trace?.details).toMatchObject({ document: 'etat_sommes_dues' });
+  });
+
+  it('fournit le montant en lettres pour l’état des sommes dues', async () => {
+    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle' } });
+    const r = await sessions.respAdmin.get(`/api/ordres-mission/${o.uid}`).expect(200);
+    expect(r.body.totalNetEnLettres).toBe('Cent quatre-vingts dirhams');
+  });
+
+  it('le responsable imprime sa juridiction, pas les autres', async () => {
+    const a = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle' } });
+    const b = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.b, statut: 'enregistre' } });
+    await sessions.respA.post(`/api/ordres-mission/${a.uid}/impression`).set(H).send({ document: 'ordre_mission' }).expect(204);
+    await sessions.respA.post(`/api/ordres-mission/${b.uid}/impression`).set(H).send({ document: 'ordre_mission' }).expect(404);
+  });
+});
+
+describe('Périmètre du rôle "responsable"', () => {
+  it('ne voit que les ordres et agents de sa juridiction', async () => {
+    const ordres = await sessions.respA.get('/api/ordres-mission').expect(200);
+    expect(ordres.body.total).toBeGreaterThan(0);
+    expect(ordres.body.elements.every((o: { juridiction: { code: string } }) => o.juridiction.code === CODE_A)).toBe(true);
+
+    const agents = await sessions.respA.get('/api/fonctionnaires?taille=100').expect(200);
+    expect(agents.body.total).toBe(2);
+    expect(agents.body.elements.every((f: { juridiction: { code: string } }) => f.juridiction.code === CODE_A)).toBe(true);
+  });
+
+  it('reçoit "introuvable" pour un élément d’une autre juridiction', async () => {
+    const autre = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.b } });
+    await sessions.respA.get(`/api/ordres-mission/${autre.uid}`).expect(404);
+    await sessions.respA.get(`/api/fonctionnaires/${ids.agentB}`).expect(404);
+  });
+
+  it('ne peut ni créer, ni viser, ni supprimer', async () => {
+    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'enregistre' } });
+    await sessions.respA.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-06-01T05:00', retourLe: '2026-06-01T21:00' }])).expect(403);
+    await sessions.respA.post(`/api/ordres-mission/${o.uid}/viser`).set(H).expect(403);
+    await sessions.respA.delete(`/api/ordres-mission/${o.uid}`).set(H).send({ motif: 'test motif' }).expect(403);
+    await sessions.respA.post('/api/fonctionnaires').set(H).send({}).expect(403);
+  });
+});
+
+describe('Situation des déplacements', () => {
+  /** Lit une réponse binaire (fichier Excel) */
+  const binaire = (res: unknown, cb: (e: Error | null, body: Buffer) => void) => {
+    const flux = res as NodeJS.ReadableStream;
+    const morceaux: Buffer[] = [];
+    flux.on('data', (m: Buffer) => morceaux.push(m));
+    flux.on('end', () => cb(null, Buffer.concat(morceaux)));
+  };
+
+  it('additionne les montants, sans les brouillons', async () => {
+    const r = await sessions.respAdmin.get(`/api/situation?annee=2026&juridictionId=${ids.a}`).expect(200);
+    // Juridiction A : un ordre réglé (180 DH) + un ordre enregistré (180 DH) ; brouillon supprimé exclu
+    expect(r.body.resume.nbMissions).toBe(2);
+    expect(r.body.resume.nbAgents).toBe(2);
+    expect(r.body.resume.totalNet).toBe('360.00');
+    expect(r.body.resume.montantRegle).toBe('180.00');
+    expect(r.body.resume.montantEnCours).toBe('180.00');
+    expect(r.body.parMois).toHaveLength(12);
+    expect(r.body.parMois.find((m: { mois: string }) => m.mois === '2026-04').nbMissions).toBe(2);
+    expect(r.body.registre.elements).toHaveLength(2);
+  });
+
+  it('filtre par statut et par trimestre', async () => {
+    const regle = await sessions.respAdmin.get(`/api/situation?juridictionId=${ids.a}&statut=regle`).expect(200);
+    expect(regle.body.resume.nbMissions).toBe(1);
+    const t3 = await sessions.respAdmin.get(`/api/situation?annee=2026&trimestre=3&juridictionId=${ids.a}`).expect(200);
+    expect(t3.body.resume.nbMissions).toBe(0);
+  });
+
+  it('le responsable ne voit que sa juridiction, même s’il en demande une autre', async () => {
+    const propre = await sessions.respA.get('/api/situation').expect(200);
+    expect(propre.body.parJuridiction.map((j: { juridiction: string }) => j.juridiction)).toEqual([CODE_A]);
+    const autre = await sessions.respA.get(`/api/situation?juridictionId=${ids.b}`).expect(200);
+    expect(autre.body.resume.nbMissions).toBe(0);
+  });
+
+  it('export Excel : réservé à ceux qui ont le droit, tracé dans le journal', async () => {
+    await sessions.respA.get('/api/situation/export').expect(403);
+
+    const r = await sessions.respAdmin
+      .get(`/api/situation/export?annee=2026&juridictionId=${ids.a}`)
+      .buffer(true)
+      .parse(binaire)
+      .expect(200);
+    expect(r.headers['content-type']).toContain('spreadsheetml');
+    expect(r.headers['content-disposition']).toContain('.xlsx');
+
+    const ExcelJS = (await import('exceljs')).default;
+    const classeur = new ExcelJS.Workbook();
+    await classeur.xlsx.load(Uint8Array.from(r.body as Buffer).buffer);
+    expect(classeur.worksheets.map((f) => f.name)).toEqual(['Synthèse', 'Détail', 'Par agent', 'Par juridiction']);
+    expect(classeur.getWorksheet('Détail')!.rowCount).toBe(3); // en-tête + 2 ordres
+
+    const trace = await prisma.journalAudit.findFirst({ where: { action: 'situation.exporter' }, orderBy: { id: 'desc' } });
+    expect(trace?.details).toMatchObject({ lignes: 2 });
+  });
+});

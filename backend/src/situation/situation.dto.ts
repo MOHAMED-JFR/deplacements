@@ -1,0 +1,73 @@
+import { Transform, Type } from 'class-transformer';
+import { IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Filtres de la situation. Les brouillons ne sont jamais comptés (ce ne sont pas des engagements). */
+export class SituationDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() || undefined : value))
+  @IsOptional()
+  @IsString()
+  @Length(1, 100)
+  q?: string;
+
+  /** Exercice budgétaire (année de l'ordre de mission) */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(2000)
+  @Max(2100)
+  annee?: number;
+
+  /** 1 à 4, utilisé avec l'exercice */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(4)
+  trimestre?: number;
+
+  /** Missions dont un déplacement commence entre ces deux dates (incluses) */
+  @IsOptional()
+  @Matches(DATE)
+  du?: string;
+
+  @IsOptional()
+  @Matches(DATE)
+  au?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  juridictionId?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  fonctionnaireId?: number;
+
+  @IsOptional()
+  @IsIn(['interieur', 'etranger'])
+  zone?: 'interieur' | 'etranger';
+
+  @IsOptional()
+  @IsIn(['enregistre', 'vise', 'regle'])
+  statut?: 'enregistre' | 'vise' | 'regle';
+
+  @IsOptional()
+  @IsIn(['fonctionnaire', 'magistrat'])
+  corps?: 'fonctionnaire' | 'magistrat';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page: number = 1;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(10)
+  @Max(200)
+  taille: number = 25;
+}

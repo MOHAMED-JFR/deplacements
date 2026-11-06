@@ -1,0 +1,21 @@
+# Dépendances et fichiers générés
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+backend/src/generated/
+
+# Secrets : ne JAMAIS versionner (copier .env.example en .env)
+.env
+.env.*
+!.env.example
+
+# Journaux et fichiers système
+*.log
+.DS_Store
+Thumbs.db
+
+# Réglages locaux des outils (chemins propres à ce poste)
+.claude/
+.vscode/
+.idea/

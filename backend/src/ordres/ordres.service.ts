@@ -1,0 +1,502 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { AuditService } from '../audit/audit.service.js';
+import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
+import type { Prisma, StatutOrdre } from '../generated/prisma/client.js';
+import { calculerOrdre, type ResultatOrdre } from '../indemnites/calcul-ordre.js';
+import { ErreurCalcul } from '../indemnites/calculateur-taux.js';
+import { montantEnLettres } from '../indemnites/montant-en-lettres.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type { EtapeCalculDto, ListeOrdresDto, OrdreDto, SimulationDto } from './ordre.dto.js';
+
+type Tx = Prisma.TransactionClient;
+
+/** "2026-04-11T05:00" ↔ DATETIME. Heures marocaines "murales" stockées telles quelles (voir main.ts). */
+const versBase = (s: string) => new Date(`${s}:00.000Z`);
+const depuisBase = (d: Date) => d.toISOString().slice(0, 16);
+const dateVersBase = (s: string) => new Date(`${s}T00:00:00.000Z`);
+
+const INCLUSION = {
+  fonctionnaire: {
+    select: { id: true, nom: true, prenom: true, ppr: true, rib: true, residence: true, service: { select: { nom: true } } },
+  },
+  grade: { select: { id: true, libelle: true, corps: true } },
+  juridiction: { select: { id: true, code: true, nom: true, ville: true } },
+  pays: { select: { id: true, nom: true } },
+  deplacements: { orderBy: { numeroEtape: 'asc' } },
+  creePar: { select: { nomComplet: true } },
+  enregistrePar: { select: { nomComplet: true } },
+  visePar: { select: { nomComplet: true } },
+  reglePar: { select: { nomComplet: true } },
+} satisfies Prisma.OrdreMissionInclude;
+
+type OrdreComplet = Prisma.OrdreMissionGetPayload<{ include: typeof INCLUSION }>;
+
+@Injectable()
+export class OrdresService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  // ───────────── Lecture ─────────────
+
+  private perimetre(u: UtilisateurConnecte): Prisma.OrdreMissionWhereInput {
+    return { deletedAt: null, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}) };
+  }
+
+  async lister(u: UtilisateurConnecte, f: ListeOrdresDto) {
+    const where: Prisma.OrdreMissionWhereInput = {
+      AND: [
+        this.perimetre(u),
+        f.q
+          ? {
+              OR: [
+                { numero: { contains: f.q } },
+                { numeroTracabilite: { contains: f.q } },
+                { objet: { contains: f.q } },
+                { fonctionnaire: { nom: { contains: f.q } } },
+                { fonctionnaire: { prenom: { contains: f.q } } },
+                { fonctionnaire: { ppr: { contains: f.q } } },
+                { deplacements: { some: { destination: { contains: f.q } } } },
+              ],
+            }
+          : {},
+        f.zone ? { zone: f.zone } : {},
+        f.statut ? { statut: f.statut } : {},
+        f.juridictionId ? { juridictionId: f.juridictionId } : {},
+        f.du || f.au
+          ? {
+              deplacements: {
+                some: {
+                  departLe: {
+                    ...(f.du ? { gte: dateVersBase(f.du) } : {}),
+                    ...(f.au ? { lt: new Date(dateVersBase(f.au).getTime() + 86_400_000) } : {}),
+                  },
+                },
+              },
+            }
+          : {},
+      ],
+    };
+
+    const [total, elements, sommes] = await this.prisma.$transaction([
+      this.prisma.ordreMission.count({ where }),
+      this.prisma.ordreMission.findMany({
+        where,
+        include: INCLUSION,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (f.page - 1) * f.taille,
+        take: f.taille,
+      }),
+      this.prisma.ordreMission.aggregate({ where, _sum: { totalNet: true } }),
+    ]);
+
+    return {
+      total,
+      page: f.page,
+      taille: f.taille,
+      montantTotal: sommes._sum.totalNet?.toFixed(2) ?? '0.00',
+      elements: elements.map((o) => this.serialiser(o)),
+    };
+  }
+
+  async detail(u: UtilisateurConnecte, uid: string) {
+    return this.serialiser(await this.charger(u, uid));
+  }
+
+  private async charger(u: UtilisateurConnecte, uid: string, tx: Tx = this.prisma): Promise<OrdreComplet> {
+    const o = await tx.ordreMission.findFirst({ where: { uid, ...this.perimetre(u) }, include: INCLUSION });
+    // 404 (et non 403) : on ne révèle pas l'existence d'un ordre hors périmètre
+    if (!o) throw new NotFoundException('Ordre de mission introuvable.');
+    return o;
+  }
+
+  // ───────────── Calcul ─────────────
+
+  /** Agent + barème en vigueur à la date du premier départ. */
+  private async contexte(u: UtilisateurConnecte, fonctionnaireId: number, zone: OrdreDto['zone'], etapes: EtapeCalculDto[]) {
+    const agent = await this.prisma.fonctionnaire.findFirst({
+      where: { id: fonctionnaireId, deletedAt: null, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}) },
+      include: { grade: true },
+    });
+    if (!agent) throw new NotFoundException('Fonctionnaire / magistrat introuvable.');
+
+    const premierJour = dateVersBase((etapes[0]?.departLe ?? '').slice(0, 10) || new Date().toISOString().slice(0, 10));
+    if (Number.isNaN(premierJour.getTime())) throw new BadRequestException('Date de départ invalide.');
+
+    const bareme = await this.prisma.bareme.findFirst({
+      where: {
+        gradeId: agent.gradeId,
+        zone,
+        dateDebut: { lte: premierJour },
+        OR: [{ dateFin: null }, { dateFin: { gte: premierJour } }],
+      },
+      orderBy: { dateDebut: 'desc' },
+    });
+    if (!bareme) {
+      throw new BadRequestException(`Aucun barème en vigueur pour le grade « ${agent.grade.libelle} » à cette date.`);
+    }
+
+    return { agent, bareme: { mode: bareme.mode, montant: bareme.montant.toString() } };
+  }
+
+  private calculer(zone: OrdreDto['zone'], bareme: { mode: 'par_taux' | 'par_jour'; montant: string }, etapes: EtapeCalculDto[]) {
+    try {
+      return calculerOrdre(zone, bareme, etapes);
+    } catch (e) {
+      if (e instanceof ErreurCalcul) throw new BadRequestException(e.message);
+      throw e;
+    }
+  }
+
+  /** Calcul sans enregistrement (aperçu en direct dans le formulaire). */
+  async simuler(u: UtilisateurConnecte, dto: SimulationDto) {
+    const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
+    return { grade: agent.grade.libelle, ...this.calculer(dto.zone, bareme, dto.etapes) };
+  }
+
+  // ───────────── Écriture ─────────────
+
+  async creer(u: UtilisateurConnecte, dto: OrdreDto, enregistrer: boolean, req: Request) {
+    const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
+    const calcul = this.calculer(dto.zone, bareme, dto.etapes);
+    await this.verifierPays(dto);
+
+    const uid = await this.prisma.$transaction(async (tx) => {
+      const o = await tx.ordreMission.create({
+        data: {
+          annee: Number(dto.dateOrdre.slice(0, 4)),
+          juridictionId: agent.juridictionId,
+          fonctionnaireId: agent.id,
+          gradeId: agent.gradeId,
+          dateOrdre: dateVersBase(dto.dateOrdre),
+          zone: dto.zone,
+          paysId: dto.zone === 'etranger' ? dto.paysId : null,
+          objet: dto.objet,
+          modeReglement: dto.modeReglement,
+          creeParId: u.id,
+          uid: nouvelUid(),
+          ...this.totaux(calcul),
+          deplacements: { create: this.etapesVersBase(dto, calcul) },
+        },
+      });
+      if (enregistrer) await this.verrouiller(tx, o.id, u);
+      return o.uid;
+    });
+
+    const resultat = await this.detail(u, uid);
+    await this.audit.journaliser({
+      action: enregistrer ? 'om.creer_et_enregistrer' : 'om.creer_brouillon',
+      utilisateurId: u.id,
+      entite: 'ordre_mission',
+      entiteId: resultat.id,
+      details: { numero: resultat.numero, agent: agent.ppr, totalNet: resultat.totalNet },
+      req,
+    });
+    return resultat;
+  }
+
+  /** Seul un brouillon peut être modifié. */
+  async modifier(u: UtilisateurConnecte, uid: string, dto: OrdreDto, enregistrer: boolean, req: Request) {
+    const existant = await this.charger(u, uid);
+    if (existant.statut !== 'brouillon') {
+      throw new ConflictException('Ordre verrouillé : pour le corriger, supprimez-le avec un motif puis créez-en un nouveau.');
+    }
+    const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
+    const calcul = this.calculer(dto.zone, bareme, dto.etapes);
+    await this.verifierPays(dto);
+
+    await this.prisma.$transaction(async (tx) => {
+      const maj = await tx.ordreMission.updateMany({
+        where: { id: existant.id, statut: 'brouillon', deletedAt: null },
+        data: {
+          annee: Number(dto.dateOrdre.slice(0, 4)),
+          juridictionId: agent.juridictionId,
+          fonctionnaireId: agent.id,
+          gradeId: agent.gradeId,
+          dateOrdre: dateVersBase(dto.dateOrdre),
+          zone: dto.zone,
+          paysId: dto.zone === 'etranger' ? dto.paysId : null,
+          objet: dto.objet,
+          modeReglement: dto.modeReglement,
+          ...this.totaux(calcul),
+        },
+      });
+      if (maj.count === 0) throw new ConflictException("L'ordre a été modifié entre-temps. Rechargez la page.");
+
+      await tx.deplacement.deleteMany({ where: { ordreMissionId: existant.id } });
+      await tx.deplacement.createMany({
+        data: this.etapesVersBase(dto, calcul).map((e) => ({ ...e, ordreMissionId: existant.id })),
+      });
+      if (enregistrer) await this.verrouiller(tx, existant.id, u);
+    });
+
+    const resultat = await this.detail(u, uid);
+    await this.audit.journaliser({
+      action: enregistrer ? 'om.modifier_et_enregistrer' : 'om.modifier_brouillon',
+      utilisateurId: u.id,
+      entite: 'ordre_mission',
+      entiteId: existant.id,
+      details: { numero: resultat.numero, totalNet: resultat.totalNet },
+      req,
+    });
+    return resultat;
+  }
+
+  /** Brouillon → enregistré (verrouillé, numéros attribués). Le montant est recalculé avec le barème du moment. */
+  async enregistrer(u: UtilisateurConnecte, uid: string, req: Request) {
+    const o = await this.charger(u, uid);
+    if (o.statut !== 'brouillon') throw new ConflictException('Cet ordre est déjà enregistré.');
+
+    const etapes = o.deplacements.map((d) => ({
+      departLe: depuisBase(d.departLe),
+      retourLe: depuisBase(d.retourLe),
+      montantAnnexes: d.montantAnnexes.toFixed(2),
+    }));
+    const { bareme } = await this.contexte(u, o.fonctionnaireId, o.zone, etapes);
+    const calcul = this.calculer(o.zone, bareme, etapes);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.ordreMission.update({ where: { id: o.id }, data: this.totaux(calcul) });
+      for (const [i, d] of o.deplacements.entries()) {
+        await tx.deplacement.update({ where: { id: d.id }, data: this.resultatEtape(calcul, i) });
+      }
+      await this.verrouiller(tx, o.id, u);
+    });
+
+    const resultat = await this.detail(u, uid);
+    await this.audit.journaliser({
+      action: 'om.enregistrer',
+      utilisateurId: u.id,
+      entite: 'ordre_mission',
+      entiteId: o.id,
+      details: { numero: resultat.numero, totalNet: resultat.totalNet },
+      req,
+    });
+    return resultat;
+  }
+
+  async viser(u: UtilisateurConnecte, uid: string, req: Request) {
+    return this.changerStatut(u, uid, 'enregistre', 'vise', { viseParId: u.id, viseLe: new Date() }, 'om.viser', req);
+  }
+
+  /** Réservé au régisseur (permission ordres.regler). */
+  async regler(u: UtilisateurConnecte, uid: string, req: Request) {
+    return this.changerStatut(u, uid, 'vise', 'regle', { regleParId: u.id, regleLe: new Date() }, 'om.regler', req);
+  }
+
+  private async changerStatut(
+    u: UtilisateurConnecte,
+    uid: string,
+    de: StatutOrdre,
+    vers: StatutOrdre,
+    donnees: Prisma.OrdreMissionUncheckedUpdateManyInput,
+    action: string,
+    req: Request,
+  ) {
+    const o = await this.charger(u, uid);
+    const maj = await this.prisma.ordreMission.updateMany({
+      where: { id: o.id, statut: de, deletedAt: null },
+      data: { statut: vers, ...donnees },
+    });
+    if (maj.count === 0) {
+      const attendu = { enregistre: 'enregistré', vise: 'visé' }[de as 'enregistre' | 'vise'];
+      throw new ConflictException(`Action impossible : l'ordre doit d'abord être ${attendu}.`);
+    }
+    await this.audit.journaliser({
+      action,
+      utilisateurId: u.id,
+      entite: 'ordre_mission',
+      entiteId: o.id,
+      details: { numero: o.numero },
+      req,
+    });
+    return this.detail(u, uid);
+  }
+
+  /** Suppression logique avec motif. Un ordre réglé (payé) ne peut plus être supprimé. */
+  async supprimer(u: UtilisateurConnecte, uid: string, motif: string, req: Request) {
+    const o = await this.charger(u, uid);
+    if (o.statut === 'regle') {
+      throw new ForbiddenException('Un ordre réglé ne peut pas être supprimé.');
+    }
+    await this.prisma.ordreMission.update({
+      where: { id: o.id },
+      data: { deletedAt: new Date(), supprimeParId: u.id, motifSuppression: motif },
+    });
+    await this.audit.journaliser({
+      action: 'om.supprimer',
+      utilisateurId: u.id,
+      entite: 'ordre_mission',
+      entiteId: o.id,
+      details: { numero: o.numero, numeroTracabilite: o.numeroTracabilite, statut: o.statut, motif },
+      req,
+    });
+  }
+
+  /** Trace chaque impression d'un document officiel. Un brouillon (sans numéro) ne s'imprime pas. */
+  async journaliserImpression(u: UtilisateurConnecte, uid: string, document: string, req: Request) {
+    const o = await this.charger(u, uid);
+    if (o.statut === 'brouillon') {
+      throw new ConflictException("Un brouillon ne peut pas être imprimé : enregistrez-le d'abord.");
+    }
+    await this.audit.journaliser({
+      action: 'om.imprimer',
+      utilisateurId: u.id,
+      entite: 'ordre_mission',
+      entiteId: o.id,
+      details: { numero: o.numero, document },
+      req,
+    });
+  }
+
+  // ───────────── Outils ─────────────
+
+  /**
+   * Verrouillage : vérifie qu'aucun autre ordre enregistré du même agent ne couvre les mêmes heures
+   * (anti double paiement), puis attribue les deux numéros.
+   */
+  private async verrouiller(tx: Tx, id: number, u: UtilisateurConnecte) {
+    const o = await tx.ordreMission.findUniqueOrThrow({
+      where: { id },
+      include: { deplacements: true, juridiction: true },
+    });
+
+    for (const d of o.deplacements) {
+      const conflit = await tx.deplacement.findFirst({
+        where: {
+          ordreMissionId: { not: id },
+          departLe: { lt: d.retourLe },
+          retourLe: { gt: d.departLe },
+          ordreMission: { fonctionnaireId: o.fonctionnaireId, deletedAt: null, statut: { not: 'brouillon' } },
+        },
+        include: { ordreMission: { select: { numero: true } } },
+      });
+      if (conflit) {
+        throw new ConflictException(
+          `Chevauchement avec l'ordre n° ${conflit.ordreMission.numero} (${depuisBase(conflit.departLe).replace('T', ' ')} → ${depuisBase(conflit.retourLe).replace('T', ' ')}) : cet agent est déjà en mission sur cette période.`,
+        );
+      }
+    }
+
+    // Compteur par juridiction et par année ; la ligne reste verrouillée jusqu'à la fin de la transaction.
+    await tx.$executeRaw`
+      INSERT INTO compteurs_numero (juridiction_id, annee, dernier_numero) VALUES (${o.juridictionId}, ${o.annee}, 1)
+      ON DUPLICATE KEY UPDATE dernier_numero = dernier_numero + 1`;
+    const { dernierNumero } = await tx.compteurNumero.findUniqueOrThrow({
+      where: { juridictionId_annee: { juridictionId: o.juridictionId, annee: o.annee } },
+    });
+
+    await tx.ordreMission.update({
+      where: { id },
+      data: {
+        statut: 'enregistre',
+        numero: `${dernierNumero}/${o.annee}-${o.juridiction.code}`,
+        numeroTracabilite: `OM-${o.annee}-${String(id).padStart(6, '0')}`,
+        enregistreParId: u.id,
+        enregistreLe: new Date(),
+      },
+    });
+  }
+
+  private async verifierPays(dto: OrdreDto) {
+    if (dto.zone !== 'etranger') return;
+    if (!dto.paysId) throw new BadRequestException('Choisissez le pays de destination.');
+    if (!(await this.prisma.pays.findUnique({ where: { id: dto.paysId } }))) {
+      throw new BadRequestException('Pays introuvable.');
+    }
+  }
+
+  private totaux(c: ResultatOrdre) {
+    return { totalSejour: c.totalSejour, totalAnnexes: c.totalAnnexes, totalTransport: '0', totalNet: c.totalNet };
+  }
+
+  private resultatEtape(c: ResultatOrdre, i: number) {
+    const e = c.etapes[i];
+    return {
+      nbTaux: e.nbTaux,
+      nbJours: e.nbJours,
+      modeCalcul: c.modeCalcul,
+      montantUnitaire: c.montantUnitaire,
+      montantSejour: e.montantSejour,
+      montantAnnexes: e.montantAnnexes,
+    };
+  }
+
+  private etapesVersBase(dto: OrdreDto, c: ResultatOrdre) {
+    return dto.etapes.map((e, i) => ({
+      numeroEtape: i + 1,
+      lieuDepart: e.lieuDepart,
+      destination: e.destination,
+      departLe: versBase(e.departLe),
+      retourLe: versBase(e.retourLe),
+      moyenTransport: e.moyenTransport,
+      immatriculation: e.immatriculation ?? null,
+      objet: e.objet ?? null,
+      ...this.resultatEtape(c, i),
+    }));
+  }
+
+  private serialiser(o: OrdreComplet) {
+    return {
+      id: o.id,
+      uid: o.uid,
+      numero: o.numero,
+      numeroTracabilite: o.numeroTracabilite,
+      annee: o.annee,
+      statut: o.statut,
+      zone: o.zone,
+      dateOrdre: o.dateOrdre.toISOString().slice(0, 10),
+      objet: o.objet,
+      modeReglement: o.modeReglement,
+      totalSejour: o.totalSejour.toFixed(2),
+      totalAnnexes: o.totalAnnexes.toFixed(2),
+      totalNet: o.totalNet.toFixed(2),
+      totalNetEnLettres: montantEnLettres(o.totalNet.toFixed(2)),
+      fonctionnaire: { ...o.fonctionnaire, service: o.fonctionnaire.service?.nom ?? null },
+      grade: o.grade,
+      juridiction: o.juridiction,
+      pays: o.pays,
+      historique: {
+        creePar: o.creePar.nomComplet,
+        creeLe: o.createdAt.toISOString(),
+        enregistrePar: o.enregistrePar?.nomComplet ?? null,
+        enregistreLe: o.enregistreLe?.toISOString() ?? null,
+        visePar: o.visePar?.nomComplet ?? null,
+        viseLe: o.viseLe?.toISOString() ?? null,
+        reglePar: o.reglePar?.nomComplet ?? null,
+        regleLe: o.regleLe?.toISOString() ?? null,
+      },
+      deplacements: o.deplacements.map((d) => ({
+        numeroEtape: d.numeroEtape,
+        lieuDepart: d.lieuDepart,
+        destination: d.destination,
+        departLe: depuisBase(d.departLe),
+        retourLe: depuisBase(d.retourLe),
+        moyenTransport: d.moyenTransport,
+        immatriculation: d.immatriculation,
+        objet: d.objet,
+        nbTaux: d.nbTaux,
+        nbJours: d.nbJours,
+        modeCalcul: d.modeCalcul,
+        montantUnitaire: d.montantUnitaire.toFixed(2),
+        montantSejour: d.montantSejour.toFixed(2),
+        montantAnnexes: d.montantAnnexes.toFixed(2),
+      })),
+    };
+  }
+}
+
+/** Identifiant aléatoire de 26 caractères (non devinable) pour les URL. */
+function nouvelUid(): string {
+  const alphabet = '0123456789abcdefghjkmnpqrstvwxyz';
+  const octets = crypto.getRandomValues(new Uint8Array(26));
+  return Array.from(octets, (o) => alphabet[o % 32]).join('');
+}
