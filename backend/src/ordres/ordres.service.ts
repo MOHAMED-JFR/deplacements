@@ -188,7 +188,9 @@ export class OrdresService {
           deplacements: { create: this.etapesVersBase(dto, calcul) },
         },
       });
+      // Le verrouillage refait le contrôle de chevauchement
       if (enregistrer) await this.verrouiller(tx, o.id, u);
+      else await this.verifierChevauchement(tx, o.id);
       return o.uid;
     });
 
@@ -236,7 +238,9 @@ export class OrdresService {
       await tx.deplacement.createMany({
         data: this.etapesVersBase(dto, calcul).map((e) => ({ ...e, ordreMissionId: existant.id })),
       });
+      // Le verrouillage refait le contrôle de chevauchement
       if (enregistrer) await this.verrouiller(tx, existant.id, u);
+      else await this.verifierChevauchement(tx, existant.id);
     });
 
     const resultat = await this.detail(u, uid);
@@ -361,14 +365,13 @@ export class OrdresService {
   // ───────────── Outils ─────────────
 
   /**
-   * Verrouillage : vérifie qu'aucun autre ordre enregistré du même agent ne couvre les mêmes heures
-   * (anti double paiement), puis attribue les deux numéros.
+   * Un agent ne peut pas avoir deux ordres (brouillons compris) qui couvrent les mêmes heures :
+   * évite les doublons de saisie et le double paiement.
+   * La fiche de l'agent est verrouillée pendant la transaction : deux saisies simultanées ne passent pas toutes les deux.
    */
-  private async verrouiller(tx: Tx, id: number, u: UtilisateurConnecte) {
-    const o = await tx.ordreMission.findUniqueOrThrow({
-      where: { id },
-      include: { deplacements: true, juridiction: true },
-    });
+  private async verifierChevauchement(tx: Tx, id: number) {
+    const o = await tx.ordreMission.findUniqueOrThrow({ where: { id }, include: { deplacements: true } });
+    await tx.$queryRaw`SELECT id FROM fonctionnaires WHERE id = ${o.fonctionnaireId} FOR UPDATE`;
 
     for (const d of o.deplacements) {
       const conflit = await tx.deplacement.findFirst({
@@ -376,16 +379,26 @@ export class OrdresService {
           ordreMissionId: { not: id },
           departLe: { lt: d.retourLe },
           retourLe: { gt: d.departLe },
-          ordreMission: { fonctionnaireId: o.fonctionnaireId, deletedAt: null, statut: { not: 'brouillon' } },
+          ordreMission: { fonctionnaireId: o.fonctionnaireId, deletedAt: null },
         },
-        include: { ordreMission: { select: { numero: true } } },
+        include: { ordreMission: { select: { numero: true, dateOrdre: true } } },
       });
       if (conflit) {
+        const autre = conflit.ordreMission.numero
+          ? `l'ordre n° ${conflit.ordreMission.numero}`
+          : `un brouillon du ${conflit.ordreMission.dateOrdre.toISOString().slice(0, 10).split('-').reverse().join('/')}`;
+        const periode = `${depuisBase(conflit.departLe).replace('T', ' ')} → ${depuisBase(conflit.retourLe).replace('T', ' ')}`;
         throw new ConflictException(
-          `Chevauchement avec l'ordre n° ${conflit.ordreMission.numero} (${depuisBase(conflit.departLe).replace('T', ' ')} → ${depuisBase(conflit.retourLe).replace('T', ' ')}) : cet agent est déjà en mission sur cette période.`,
+          `Chevauchement avec ${autre} (${periode}) : cet agent est déjà en mission sur cette période.`,
         );
       }
     }
+  }
+
+  /** Verrouillage : contrôle du chevauchement (de nouveau : des brouillons ont pu être saisis entre-temps), puis attribution des deux numéros. */
+  private async verrouiller(tx: Tx, id: number, u: UtilisateurConnecte) {
+    await this.verifierChevauchement(tx, id);
+    const o = await tx.ordreMission.findUniqueOrThrow({ where: { id }, include: { juridiction: true } });
 
     // Compteur par juridiction et par année ; la ligne reste verrouillée jusqu'à la fin de la transaction.
     await tx.$executeRaw`

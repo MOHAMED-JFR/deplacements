@@ -172,6 +172,33 @@ describe('Ordres de mission : cycle complet', () => {
     expect(r.body.message).toContain(`1/2026-${CODE_A}`);
   });
 
+  it('refuse aussi un brouillon sur la même période, et entre deux brouillons', async () => {
+    // Même période qu'un ordre enregistré : refusé dès le brouillon
+    await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-04-11T05:00', retourLe: '2026-04-11T21:00' }])).expect(409);
+
+    // Deux brouillons qui se chevauchent
+    const b1 = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-06-03T05:00', retourLe: '2026-06-04T21:00' }])).expect(201);
+    const b2 = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-06-04T08:00', retourLe: '2026-06-04T18:00' }])).expect(409);
+    expect(b2.body.message).toContain('brouillon');
+
+    // Juste après la fin du premier : accepté ; le modifier pour qu'il chevauche : refusé
+    const b3 = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-06-05T05:00', retourLe: '2026-06-05T21:00' }])).expect(201);
+    await sessions.respAdmin.put(`/api/ordres-mission/${b3.body.uid}`).set(H)
+      .send(ordre(ids.agentA, [{ departLe: '2026-06-04T20:00', retourLe: '2026-06-05T21:00' }])).expect(409);
+
+    // Le même jour pour un autre agent : accepté
+    const autre = await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send(ordre(ids.autreA, [{ departLe: '2026-06-03T05:00', retourLe: '2026-06-04T21:00' }])).expect(201);
+
+    for (const uid of [b1.body.uid, b3.body.uid, autre.body.uid]) {
+      await sessions.respAdmin.delete(`/api/ordres-mission/${uid}`).set(H).send({ motif: 'Nettoyage du test' }).expect(204);
+    }
+  });
+
   it('numérote par juridiction (chaque juridiction repart à 1)', async () => {
     const a2 = await sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H)
       .send(ordre(ids.autreA, [{ departLe: '2026-04-11T05:00', retourLe: '2026-04-11T21:00' }])).expect(201);
