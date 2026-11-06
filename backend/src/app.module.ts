@@ -10,6 +10,7 @@ import { validerEnv } from './config/env.js';
 import { ParametresModule } from './parametres/parametres.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { FonctionnairesModule } from './fonctionnaires/fonctionnaires.module.js';
+import { JournalModule } from './journal/journal.module.js';
 import { OrdresModule } from './ordres/ordres.module.js';
 import { ReferentielsModule } from './referentiels/referentiels.module.js';
 import { SituationModule } from './situation/situation.module.js';
@@ -40,6 +41,7 @@ const production = process.env.NODE_ENV === 'production';
     OrdresModule,
     SituationModule,
     ParametresModule,
+    JournalModule,
   ],
   controllers: [SanteController],
   providers: [

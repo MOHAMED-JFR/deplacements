@@ -458,3 +458,50 @@ describe('Paramètres : comptes utilisateurs et mots de passe', () => {
     await sessions.admin.post(`/api/parametres/comptes/${admin.id}/activation`).set(H).send({ actif: false }).expect(403);
   });
 });
+
+describe('Journal d’audit', () => {
+  it('réservé à l’administrateur national', async () => {
+    await sessions.respAdmin.get('/api/journal').expect(403);
+    await sessions.respAdmin.get('/api/journal/export').expect(403);
+  });
+
+  it('affiche les événements avec libellé, catégorie et lien vers l’ordre', async () => {
+    // Suppressions faites plus haut dans les tests, retrouvées par le numéro de traçabilité de leur juridiction
+    const r = await sessions.admin.get('/api/journal?categorie=missions&q=' + encodeURIComponent(CODE_A)).expect(200);
+    expect(r.body.total).toBeGreaterThan(0);
+    expect(r.body.elements.every((e: { categorie: string }) => e.categorie === 'missions')).toBe(true);
+    const enregistrement = r.body.elements.find((e: { action: string }) => e.action === 'om.creer_et_enregistrer');
+    expect(enregistrement.libelle).toBe('Création et enregistrement d’un ordre de mission');
+    expect(enregistrement.lienOrdre).toMatch(/^[0-9a-z]{26}$/);
+    expect(enregistrement.utilisateur.identifiant).toBe(`resp.admin.${RUN}`);
+    expect(r.body.compteurs.tous).toBeGreaterThanOrEqual(r.body.total);
+  });
+
+  it('filtre par rôle de l’auteur, par libellé et par dates', async () => {
+    const parRole = await sessions.admin.get(`/api/journal?role=responsable&q=${encodeURIComponent(`resp.a.${RUN}`)}`).expect(200);
+    expect(parRole.body.elements.every((e: { utilisateur: { role: string } }) => e.utilisateur.role === 'responsable')).toBe(true);
+
+    const parLibelle = await sessions.admin.get('/api/journal?q=visa&taille=100').expect(200);
+    expect(parLibelle.body.elements.some((e: { action: string }) => e.action === 'om.viser')).toBe(true);
+
+    const passe = await sessions.admin.get('/api/journal?du=2000-01-01&au=2000-01-31').expect(200);
+    expect(passe.body.total).toBe(0);
+  });
+
+  it('export CSV pour Excel, lui-même tracé dans le journal', async () => {
+    const r = await sessions.admin.get(`/api/journal/export?q=${encodeURIComponent(`resp.admin.${RUN}`)}`).expect(200);
+    expect(r.headers['content-type']).toContain('text/csv');
+    expect(r.text.charCodeAt(0)).toBe(0xfeff); // BOM : accents corrects dans Excel
+    const lignes = r.text.trim().split('\r\n');
+    expect(lignes[0]).toContain('"Date et heure (UTC)";"Utilisateur"');
+    expect(lignes.length).toBeGreaterThan(3);
+
+    const trace = await prisma.journalAudit.findFirst({ where: { action: 'journal.exporter' }, orderBy: { id: 'desc' } });
+    expect(trace?.details).toMatchObject({ lignes: lignes.length - 1 });
+  });
+
+  it('aucune route ne permet de modifier ou supprimer le journal', async () => {
+    await sessions.admin.delete('/api/journal').set(H).expect(404);
+    await sessions.admin.post('/api/journal').set(H).send({}).expect(404);
+  });
+});
