@@ -1,5 +1,6 @@
 import { Controller, Get, HttpException, Logger, Param, Query, Req, Res } from '@nestjs/common';
-import { IsIn, IsOptional, IsString, Length } from 'class-validator';
+import { IsIn, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { SENS } from '../commun/tri.js';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
 import { Permission, Utilisateur } from '../auth/decorateurs.js';
@@ -19,6 +20,20 @@ export class SituationPdfDto extends SituationDto {
   @IsOptional()
   @IsIn(['registre', 'agents', 'juridictions', 'mois'])
   onglet?: string;
+
+  /** Colonnes du registre choisies à l'écran (clés séparées par des virgules) */
+  @IsOptional()
+  @Matches(/^[a-zA-Z]{2,20}(,[a-zA-Z]{2,20}){0,19}$/)
+  colonnes?: string;
+
+  /** Tri des onglets de cumul (par agent, juridiction, mois) */
+  @IsOptional()
+  @IsIn(['libelle', 'missions', 'jours', 'net', 'regle', 'encours'])
+  triCumul?: string;
+
+  @IsOptional()
+  @IsIn(SENS)
+  sensCumul?: string;
 
   /** Nom de l'agent filtré, pour l'en-tête du PDF */
   @IsOptional()

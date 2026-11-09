@@ -1,11 +1,12 @@
-import { dateFr, dirhamsComptable } from '../../format';
-import { LIBELLE_STATUT } from '../../types';
+import type { EtatTri } from '../../composants/EnTeteTri';
+import { dirhamsComptable } from '../../format';
 import { nomMois } from './GraphiqueMensuel';
-import type { Cumul, LigneRegistre, Onglet, Situation } from './PageSituation';
+import type { Cumul, Onglet, Situation } from './PageSituation';
+import { cellulesTotal, classeAlignement, COLONNES, trierCumuls, type CleColonne, type CleTriCumul } from './tableaux';
 
 /**
  * Mise en page imprimée de la situation (PDF et Ctrl+P) : A4 paysage, en-tête officiel,
- * synthèse sur une ligne, tableau compact avec toutes les colonnes et ligne de total.
+ * synthèse sur une ligne, tableau compact avec les colonnes choisies, dans l'ordre de tri de l'écran.
  * N'apparaît qu'à l'impression ; l'écran garde sa propre présentation.
  */
 
@@ -20,27 +21,26 @@ const TITRES: Record<Onglet, string> = {
   mois: 'Cumul par mois',
 };
 
-/** « 10/11/2026 05:30 » → « 10/11/26 05h30 » (compact pour le tableau imprimé) */
-const court = (v: string) => {
-  if (!v) return '—';
-  const [d, h] = dateFr(v).split(' ');
-  return `${d.slice(0, 6)}${d.slice(8)} ${h?.replace(':', 'h') ?? ''}`.trim();
-};
-
 export default function ImpressionSituation({
   s,
   onglet,
+  colonnes,
+  triCumul,
   filtres,
   auteur,
 }: {
   s: Situation;
   onglet: Onglet;
+  colonnes: CleColonne[];
+  triCumul: EtatTri<CleTriCumul>;
   filtres: string[];
   auteur: string;
 }) {
   const r = s.resume;
   const lignes = s.registre.elements;
   const incomplet = onglet === 'registre' && s.registre.total > lignes.length;
+  const affichees = COLONNES.filter((c) => colonnes.includes(c.cle));
+  const { etiquette, suite } = cellulesTotal(affichees);
 
   return (
     <div className="hidden text-[8.5pt] leading-snug text-slate-900 print:block">
@@ -95,60 +95,39 @@ export default function ImpressionSituation({
         <table className="w-full border-collapse">
           <thead>
             <tr>
-              <th className={enTete}>N° ordre</th>
-              <th className={enTete}>Bénéficiaire</th>
-              <th className={enTete}>Juridiction</th>
-              <th className={enTete}>Itinéraire</th>
-              <th className={enTete}>Période</th>
-              <th className={`${enTete} text-center`}>Jours</th>
-              <th className={`${enTete} text-center`}>Taux</th>
-              <th className={`${enTete} text-right`}>Séjour (DH)</th>
-              <th className={`${enTete} text-right`}>Frais (DH)</th>
-              <th className={`${enTete} text-right`}>Net (DH)</th>
-              <th className={enTete}>Statut</th>
+              {affichees.map((c) => <th key={c.cle} className={`${enTete} ${classeAlignement(c)}`}>{c.libelle}</th>)}
             </tr>
           </thead>
           <tbody>
-            {lignes.map((l: LigneRegistre) => (
+            {lignes.map((l) => (
               <tr key={l.uid} className="break-inside-avoid">
-                <td className={`${cellule} font-mono whitespace-nowrap`}>{l.numero}</td>
-                <td className={cellule}>
-                  <span className="font-semibold">{l.agent}</span>
-                  <span className="block text-[7.5pt] text-slate-500">PPR {l.ppr} • {l.corps === 'magistrat' ? 'Magistrat' : 'Fonctionnaire'}</span>
-                </td>
-                <td className={`${cellule} whitespace-nowrap`}>{l.juridiction}</td>
-                <td className={cellule}>{l.destinations}{l.pays && ` (${l.pays})`}</td>
-                <td className={`${cellule} font-mono text-[7.5pt] whitespace-nowrap`}>{court(l.debut)}<br />{court(l.fin)}</td>
-                <td className={`${cellule} text-center font-mono`}>{l.nbJours}</td>
-                <td className={`${cellule} text-center font-mono`}>{l.modeCalcul === 'par_taux' ? l.nbTaux : '—'}</td>
-                <td className={montant}>{dirhamsComptable(l.sejour)}</td>
-                <td className={montant}>{dirhamsComptable(l.annexes)}</td>
-                <td className={`${montant} font-bold`}>{dirhamsComptable(l.net)}</td>
-                <td className={`${cellule} whitespace-nowrap`}>{LIBELLE_STATUT[l.statut]}</td>
+                {affichees.map((c) => (
+                  <td key={c.cle} className={`${cellule} ${classeAlignement(c)} ${c.classeImprime ?? ''}`}>{c.imprime(l)}</td>
+                ))}
               </tr>
             ))}
           </tbody>
           <tfoot>
             <tr className="bg-slate-100 font-bold">
-              <td className={cellule} colSpan={5}>Total ({lignes.length} ordre{lignes.length > 1 ? 's' : ''})</td>
-              <td className={`${cellule} text-center font-mono`}>{lignes.reduce((t, l) => t + l.nbJours, 0)}</td>
-              <td className={`${cellule} text-center font-mono`}>{lignes.reduce((t, l) => t + (l.modeCalcul === 'par_taux' ? l.nbTaux : 0), 0)}</td>
-              <td className={montant}>{dirhamsComptable(somme(lignes.map((l) => l.sejour)))}</td>
-              <td className={montant}>{dirhamsComptable(somme(lignes.map((l) => l.annexes)))}</td>
-              <td className={montant}>{dirhamsComptable(somme(lignes.map((l) => l.net)))}</td>
-              <td className={cellule} />
+              {etiquette > 0 && (
+                <td className={cellule} colSpan={etiquette}>Total ({lignes.length} ordre{lignes.length > 1 ? 's' : ''})</td>
+              )}
+              {suite.map((c) => (
+                <td key={c.cle} className={`${cellule} ${classeAlignement(c)} font-mono whitespace-nowrap`}>{c.total?.(lignes).imprime}</td>
+              ))}
             </tr>
           </tfoot>
         </table>
       ) : (
         <TableauCumulsImprime
+          tri={triCumul}
           premiereColonne={onglet === 'agents' ? 'Bénéficiaire' : onglet === 'juridictions' ? 'Juridiction' : 'Mois'}
           lignes={
             onglet === 'agents'
-              ? s.parAgent.map((a) => ({ cle: a.ppr, libelle: `${a.agent} (PPR ${a.ppr}) — ${a.juridiction}`, c: a }))
+              ? s.parAgent.map((a) => ({ cle: a.ppr, texteTri: a.agent, libelle: `${a.agent} (PPR ${a.ppr}) — ${a.juridiction}`, c: a }))
               : onglet === 'juridictions'
-                ? s.parJuridiction.map((j) => ({ cle: j.juridiction, libelle: `${j.juridiction} — ${j.nbAgents} bénéficiaire(s)`, c: j }))
-                : s.parMois.map((m) => ({ cle: m.mois, libelle: nomMois(m.mois), c: m }))
+                ? s.parJuridiction.map((j) => ({ cle: j.juridiction, texteTri: j.juridiction, libelle: `${j.juridiction} — ${j.nbAgents} bénéficiaire(s)`, c: j }))
+                : s.parMois.map((m) => ({ cle: m.mois, texteTri: m.mois, libelle: nomMois(m.mois), c: m }))
           }
         />
       )}
@@ -167,7 +146,12 @@ function somme(montants: string[]) {
   return montants.reduce((t, m) => t + Math.round(Number(m) * 100), 0) / 100;
 }
 
-function TableauCumulsImprime({ premiereColonne, lignes }: { premiereColonne: string; lignes: { cle: string; libelle: string; c: Cumul }[] }) {
+function TableauCumulsImprime({ premiereColonne, lignes: lignesRecues, tri }: {
+  premiereColonne: string;
+  lignes: { cle: string; texteTri: string; libelle: string; c: Cumul }[];
+  tri: EtatTri<CleTriCumul>;
+}) {
+  const lignes = trierCumuls(lignesRecues, tri);
   return (
     <table className="w-full border-collapse">
       <thead>

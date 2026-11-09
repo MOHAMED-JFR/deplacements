@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -16,20 +17,31 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
-import BadgeStatut from '../../composants/BadgeStatut';
-import { avecTri, EnTeteTri, trierListe, useTri } from '../../composants/EnTeteTri';
+import { avecTri, EnTeteTri, useTri, type EtatTri, type SensTri } from '../../composants/EnTeteTri';
 import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dateFr, dirhams } from '../../format';
-import { modePdf, parametresUrl, useDiffere, useSignalPdf } from '../../hooks';
+import { estBooleen, modePdf, parametresUrl, useDiffere, usePreference, useSignalPdf } from '../../hooks';
 import { useReferentiels } from '../../referentiels';
 import type { StatutOrdre } from '../../types';
 import ChoixFonctionnaire, { type AgentChoisi } from '../ordres/ChoixFonctionnaire';
 import { nomMois } from './GraphiqueMensuel';
 import GraphiquesSituation from './GraphiquesSituation';
+import BadgeStatut from '../../composants/BadgeStatut';
+import ChoixColonnes from './ChoixColonnes';
 import ImpressionSituation from './ImpressionSituation';
+import {
+  classeAlignement,
+  COLONNES,
+  COLONNES_PAR_DEFAUT,
+  estListeColonnes,
+  normaliserColonnes,
+  trierCumuls,
+  TRIS_CUMUL,
+  type CleTriCumul,
+  type CleTriRegistre,
+} from './tableaux';
 
 export interface Cumul {
   nbMissions: number;
@@ -43,12 +55,14 @@ export interface Cumul {
 export interface LigneRegistre {
   uid: string;
   numero: string;
+  numeroTracabilite: string;
   statut: StatutOrdre;
   zone: 'interieur' | 'etranger';
   dateOrdre: string;
   juridiction: string;
   agent: string;
   ppr: string;
+  grade: string;
   corps: 'fonctionnaire' | 'magistrat';
   destinations: string;
   pays: string | null;
@@ -115,6 +129,8 @@ function Tuile({ libelle, valeur, unite, detail, icone: Icone, ton }: {
   );
 }
 
+const sensUrl = (v: string | null): SensTri => (v === 'desc' ? 'desc' : 'asc');
+
 export default function PageSituation() {
   const { peut, utilisateur } = useAuth();
   const notifier = useNotifier();
@@ -139,8 +155,17 @@ export default function PageSituation() {
   const [statut, setStatut] = useState(url.get('statut') ?? '');
   const [zone, setZone] = useState(url.get('zone') ?? '');
   const [onglet, setOnglet] = useState<Onglet>((url.get('onglet') as Onglet | null) ?? 'registre');
-  type CleTri = 'numero' | 'periode' | 'agent' | 'juridiction' | 'destination' | 'jours' | 'sejour' | 'annexes' | 'net';
-  const { tri, basculer } = useTri<CleTri>({ cle: (url.get('tri') as CleTri | null) ?? null, sens: url.get('sens') === 'desc' ? 'desc' : 'asc' });
+  const { tri, basculer } = useTri<CleTriRegistre>({ cle: (url.get('tri') as CleTriRegistre | null) ?? null, sens: sensUrl(url.get('sens')) });
+  // Tri des onglets de cumul (par agent, juridiction, mois) : repris dans le PDF
+  const triCumul = useTri<CleTriCumul>({
+    cle: TRIS_CUMUL.find((c) => c === url.get('triCumul')) ?? null,
+    sens: sensUrl(url.get('sensCumul')),
+  });
+  // Colonnes du registre : choix mémorisé dans ce navigateur ; le PDF reçoit le choix dans l'adresse
+  const [colonnesChoisies, setColonnes] = usePreference('situation.colonnes', COLONNES_PAR_DEFAUT, estListeColonnes);
+  const colonnesUrl = url.get('colonnes');
+  const colonnes = normaliserColonnes(pdf && colonnesUrl ? colonnesUrl.split(',') : colonnesChoisies);
+  const [filtresOuverts, setFiltresOuverts] = usePreference('situation.filtres', true, estBooleen);
   const [page, setPage] = useState(1);
   const [taille, setTaille] = useState(25);
   const [export_, setExport] = useState(false);
@@ -177,6 +202,11 @@ export default function PageSituation() {
   function ouvrirPdf() {
     const p = new URLSearchParams(filtres);
     p.set('onglet', onglet);
+    p.set('colonnes', colonnes.join(','));
+    if (triCumul.tri.cle) {
+      p.set('triCumul', triCumul.tri.cle);
+      p.set('sensCumul', triCumul.tri.sens);
+    }
     if (agent) p.set('agentNom', `${agent.nom} ${agent.prenom}`.trim());
     window.open(`/api/pdf/situation?${p}`, '_blank', 'noopener');
   }
@@ -224,6 +254,9 @@ export default function PageSituation() {
   ].filter(Boolean);
 
   const r = s?.resume;
+  // À l'écran, le statut s'affiche sous le N° d'ordre (dans le PDF, il garde sa propre colonne)
+  const statutSousNumero = colonnes.includes('statut');
+  const colonnesAffichees = COLONNES.filter((c) => colonnes.includes(c.cle) && c.cle !== 'statut');
   const nbPages = s ? Math.max(1, Math.ceil(s.registre.total / s.registre.taille)) : 1;
 
   return (
@@ -257,8 +290,13 @@ export default function PageSituation() {
 
       {/* Filtres */}
       <section className="no-print space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-xs font-bold tracking-wide text-slate-700 uppercase"><Filter className="h-4 w-4 text-cdc-600" /> Filtres</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" onClick={() => setFiltresOuverts(!filtresOuverts)} aria-expanded={filtresOuverts}
+            className="flex min-w-0 flex-1 items-center gap-3 text-left">
+            <span className="flex shrink-0 items-center gap-2 text-xs font-bold tracking-wide text-slate-700 uppercase"><Filter className="h-4 w-4 text-cdc-600" /> Filtres</span>
+            {/* Filtres masqués : rappel des filtres en cours */}
+            {!filtresOuverts && <span className="truncate text-xs text-slate-500">{libelleFiltres.join(' • ')}</span>}
+          </button>
           <div className="flex items-center gap-3 text-xs">
             {s && <span className="text-slate-500">{s.registre.total} mission(s) correspondante(s)</span>}
             {filtresActifs && (
@@ -266,8 +304,13 @@ export default function PageSituation() {
                 <RotateCcw className="h-3.5 w-3.5" /> Réinitialiser
               </button>
             )}
+            <button type="button" onClick={() => setFiltresOuverts(!filtresOuverts)} aria-expanded={filtresOuverts}
+              className="flex items-center gap-1 text-slate-500 hover:text-slate-800">
+              {filtresOuverts ? 'Masquer' : 'Afficher'} <ChevronDown className={`h-4 w-4 transition-transform ${filtresOuverts ? 'rotate-180' : ''}`} />
+            </button>
           </div>
         </div>
+        {filtresOuverts && (<>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Champ libelle="Recherche rapide">
             <div className="relative">
@@ -339,6 +382,7 @@ export default function PageSituation() {
             </select>
           </Champ>
         </div>
+        </>)}
       </section>
 
       {isPending ? (
@@ -371,45 +415,41 @@ export default function PageSituation() {
             ))}
           </div>
 
-          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
             {onglet === 'registre' && (
               <>
-                <h2 className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-slate-800">
-                  Registre général des indemnités liquidées <span className="font-normal text-slate-500">({s.registre.total} dossier(s))</span>
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                  <h2 className="text-sm font-semibold text-slate-800">
+                    Registre général des indemnités liquidées <span className="font-normal text-slate-500">({s.registre.total} dossier(s))</span>
+                  </h2>
+                  <ChoixColonnes valeur={colonnes} onChange={setColonnes} />
+                </div>
                 {s.registre.elements.length === 0 ? (
                   <p className="p-10 text-center text-sm text-slate-500">Aucune mission pour ces filtres.</p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[1000px] text-left text-sm">
+                    <table className="w-full text-left text-sm" style={{ minWidth: colonnesAffichees.length * 90 }}>
                       <thead className="bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
                         <tr>
-                          <EnTeteTri cle="numero" tri={tri} onTri={basculer} className="px-4 py-2.5">N° mission</EnTeteTri>
-                          <EnTeteTri cle="periode" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-2.5">Période</EnTeteTri>
-                          <EnTeteTri cle="agent" tri={tri} onTri={basculer} className="px-4 py-2.5">Bénéficiaire</EnTeteTri>
-                          <EnTeteTri cle="juridiction" tri={tri} onTri={basculer} className="px-4 py-2.5">Juridiction</EnTeteTri>
-                          <EnTeteTri cle="destination" tri={tri} onTri={basculer} className="px-4 py-2.5">Destination</EnTeteTri>
-                          <EnTeteTri cle="jours" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-2.5 text-center">Jours / taux</EnTeteTri>
-                          <EnTeteTri cle="sejour" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">Séjour</EnTeteTri>
-                          <EnTeteTri cle="annexes" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">Frais</EnTeteTri>
-                          <EnTeteTri cle="net" tri={tri} onTri={basculer} premierSens="desc" droite className="px-4 py-2.5">Total net</EnTeteTri>
+                          {colonnesAffichees.map((c) =>
+                            c.tri ? (
+                              <EnTeteTri key={c.cle} cle={c.tri} tri={tri} onTri={basculer} premierSens={c.premierSens}
+                                droite={c.alignement === 'droite'} className={`px-4 py-2.5 ${classeAlignement(c)}`}>{c.libelle}</EnTeteTri>
+                            ) : (
+                              <th key={c.cle} className={`px-4 py-2.5 ${classeAlignement(c)}`}>{c.libelle}</th>
+                            ),
+                          )}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {s.registre.elements.map((l) => (
                           <tr key={l.uid} className="eviter-coupure align-top hover:bg-slate-50">
-                            <td className="px-4 py-2.5">
-                              <Link to={`/ordres/${l.uid}`} className="font-mono font-semibold text-cdc-800 hover:underline">{l.numero}</Link>
-                              <div className="mt-1"><BadgeStatut statut={l.statut} /></div>
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs whitespace-nowrap">{dateFr(l.debut)}<br /><span className="text-slate-500">au {dateFr(l.fin)}</span></td>
-                            <td className="px-4 py-2.5"><p className="font-semibold text-slate-900">{l.agent}</p><p className="text-xs text-slate-500">PPR {l.ppr} • {l.corps === 'magistrat' ? 'Magistrat' : 'Fonctionnaire'}</p></td>
-                            <td className="px-4 py-2.5 text-xs">{l.juridiction}</td>
-                            <td className="px-4 py-2.5">{l.destinations}{l.pays && <span className="text-slate-500"> ({l.pays})</span>}</td>
-                            <td className="px-4 py-2.5 text-center font-mono">{l.nbJours} j{l.modeCalcul === 'par_taux' && <span className="block text-xs text-slate-500">{l.nbTaux} taux</span>}</td>
-                            <td className="px-4 py-2.5 text-right font-mono">{dirhams(l.sejour)}</td>
-                            <td className="px-4 py-2.5 text-right font-mono">{dirhams(l.annexes)}</td>
-                            <td className="px-4 py-2.5 text-right font-mono font-bold text-slate-900">{dirhams(l.net)}</td>
+                            {colonnesAffichees.map((c) => (
+                              <td key={c.cle} className={`px-4 py-2.5 ${classeAlignement(c)}`}>
+                                {c.ecran(l)}
+                                {c.cle === 'numero' && statutSousNumero && <div className="mt-1"><BadgeStatut statut={l.statut} /></div>}
+                              </td>
+                            ))}
                           </tr>
                         ))}
                       </tbody>
@@ -432,21 +472,21 @@ export default function PageSituation() {
             )}
 
             {onglet === 'agents' && (
-              <TableauCumuls
+              <TableauCumuls tri={triCumul.tri} onTri={triCumul.basculer}
                 titre="Cumul par agent (du plus élevé au plus faible)"
                 colonnes={['Agent', 'Juridiction']}
                 lignes={s.parAgent.map((a) => ({ cle: a.ppr, texteTri: a.agent, cellules: [<><p className="font-semibold text-slate-900">{a.agent}</p><p className="text-xs text-slate-500">PPR {a.ppr} • {a.grade}</p></>, a.juridiction], c: a }))}
               />
             )}
             {onglet === 'juridictions' && (
-              <TableauCumuls
+              <TableauCumuls tri={triCumul.tri} onTri={triCumul.basculer}
                 titre="Cumul par juridiction"
                 colonnes={['Juridiction', 'Bénéficiaires']}
                 lignes={s.parJuridiction.map((j) => ({ cle: j.juridiction, texteTri: j.juridiction, cellules: [<span className="font-semibold">{j.juridiction}</span>, j.nbAgents], c: j }))}
               />
             )}
             {onglet === 'mois' && (
-              <TableauCumuls
+              <TableauCumuls tri={triCumul.tri} onTri={triCumul.basculer}
                 titre="Détail mensuel"
                 colonnes={['Mois']}
                 lignes={s.parMois.map((m) => ({ cle: m.mois, texteTri: m.mois, cellules: [nomMois(m.mois)], c: m }))}
@@ -457,30 +497,22 @@ export default function PageSituation() {
       )}
     </div>
     {s && (
-      <ImpressionSituation s={s} onglet={onglet} filtres={libelleFiltres.filter((x): x is string => Boolean(x))} auteur={utilisateur?.nomComplet ?? ''} />
+      <ImpressionSituation s={s} onglet={onglet} colonnes={colonnes} triCumul={triCumul.tri} filtres={libelleFiltres.filter((x): x is string => Boolean(x))} auteur={utilisateur?.nomComplet ?? ''} />
     )}
     </>
   );
 }
 
 /** Tableau de cumuls (missions, jours, total, réglé, en cours) avec ligne de total */
-function TableauCumuls({ titre, colonnes, lignes: lignesRecues }: {
+function TableauCumuls({ titre, colonnes, lignes: lignesRecues, tri, onTri: basculer }: {
+  tri: EtatTri<CleTriCumul>;
+  onTri: (cle: CleTriCumul, premierSens: SensTri) => void;
   titre: string;
   colonnes: string[];
   /** texteTri : valeur utilisée pour trier la première colonne (nom, code, mois AAAA-MM) */
   lignes: { cle: string; texteTri: string; cellules: ReactNode[]; c: Cumul }[];
 }) {
-  type CleTri = 'libelle' | 'missions' | 'jours' | 'net' | 'regle' | 'encours';
-  const { tri, basculer } = useTri<CleTri>();
-  const VALEUR: Record<CleTri, (l: (typeof lignesRecues)[number]) => string | number> = {
-    libelle: (l) => l.texteTri,
-    missions: (l) => l.c.nbMissions,
-    jours: (l) => l.c.nbJours,
-    net: (l) => Number(l.c.totalNet),
-    regle: (l) => Number(l.c.montantRegle),
-    encours: (l) => Number(l.c.montantEnCours),
-  };
-  const lignes = tri.cle ? trierListe(lignesRecues, VALEUR[tri.cle], tri.sens) : lignesRecues;
+  const lignes = trierCumuls(lignesRecues, tri);
   const somme = (k: 'totalNet' | 'montantRegle' | 'montantEnCours') => lignes.reduce((t, l) => t + Math.round(Number(l.c[k]) * 100), 0) / 100;
   return (
     <>

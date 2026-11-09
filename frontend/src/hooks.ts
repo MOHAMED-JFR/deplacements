@@ -35,3 +35,33 @@ export function useSignalPdf(pret: boolean, erreur?: string | null) {
     }
   }, [pret, erreur]);
 }
+
+/**
+ * Préférence d'affichage propre à ce navigateur (panneau ouvert ou fermé, colonnes choisies…).
+ * Le stockage peut être indisponible (navigation privée) : la valeur vaut alors pour la visite.
+ */
+export function usePreference<T>(cle: string, defaut: T, valide: (v: unknown) => v is T): [T, (v: T) => void] {
+  const [valeur, setValeur] = useState<T>(() => {
+    try {
+      const brut = localStorage.getItem(cle);
+      if (brut !== null) {
+        const v: unknown = JSON.parse(brut);
+        if (valide(v)) return v;
+      }
+    } catch {
+      /* préférence illisible : valeur par défaut */
+    }
+    return defaut;
+  });
+  const enregistrer = (v: T) => {
+    setValeur(v);
+    try {
+      localStorage.setItem(cle, JSON.stringify(v));
+    } catch {
+      /* stockage indisponible */
+    }
+  };
+  return [valeur, enregistrer];
+}
+
+export const estBooleen = (v: unknown): v is boolean => typeof v === 'boolean';
