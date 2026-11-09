@@ -1,12 +1,11 @@
-import { dateFr, dirhams, dirhamsComptable, formaterRib, horodatageFr, itineraire } from '../../../format';
-import { LIBELLE_REGLEMENT, type OrdreMission } from '../../../types';
+import { dateFr, dirhamsComptable, horodatageFr, itineraire } from '../../../format';
+import type { OrdreMission } from '../../../types';
 import { CadreSignature, EnTeteOfficiel, Ligne, PiedDocument, TitreDocument } from './ElementsDocument';
 
 const cellule = 'border border-slate-400 px-2 py-1.5';
 
 export default function DocumentEtatSommesDues({ o, imprimePar }: { o: OrdreMission; imprimePar: string }) {
   const parTaux = o.deplacements[0]?.modeCalcul === 'par_taux';
-  const unitaire = o.deplacements[0]?.montantUnitaire ?? '0';
   const totalQuantite = o.deplacements.reduce((s, d) => s + (parTaux ? d.nbTaux : d.nbJours), 0);
 
   return (
@@ -25,11 +24,6 @@ export default function DocumentEtatSommesDues({ o, imprimePar }: { o: OrdreMiss
           <Ligne libelle="Grade">{o.grade.libelle}</Ligne>
           <Ligne libelle="Affectation">{o.juridiction.nom}</Ligne>
           <Ligne libelle="Ordre de mission">N° {o.numero} du {dateFr(o.dateOrdre)}</Ligne>
-          <Ligne libelle="Mode de règlement">{LIBELLE_REGLEMENT[o.modeReglement]}</Ligne>
-          <Ligne libelle="RIB"><span className="font-mono">{formaterRib(o.fonctionnaire.rib)}</span></Ligne>
-          <Ligne libelle="Barème appliqué">
-            {dirhams(unitaire)} DH par {parTaux ? 'taux (3 taux maximum par jour)' : 'jour'}
-          </Ligne>
         </tbody>
       </table>
 
@@ -72,9 +66,28 @@ export default function DocumentEtatSommesDues({ o, imprimePar }: { o: OrdreMiss
         </tfoot>
       </table>
 
-      <p className="eviter-coupure mb-6 rounded border border-slate-300 bg-slate-50 px-3 py-2.5 text-[12.5px] text-slate-800">
-        Arrêté le présent état à la somme de : <strong>{o.totalNetEnLettres}</strong> (<strong className="font-mono">{dirhamsComptable(o.totalNet)} DH</strong>).
-      </p>
+      {/* Mentions réglementaires de l'état des sommes dues */}
+      <div className="eviter-coupure mb-5 space-y-2.5 text-[12px] leading-relaxed text-slate-800">
+        <p className="rounded border border-slate-300 bg-slate-50 px-3 py-2">
+          Le présent état s’élevant à la somme de : <strong>{o.totalNetEnLettres}</strong> (<strong className="font-mono">{dirhamsComptable(o.totalNet)} DH</strong>).
+        </p>
+        <p className="text-justify">
+          Dressé par le soussigné qui atteste n’avoir pas été logé gratuitement à quelque titre que ce soit et n’avoir pas utilisé
+          un matériel de campement fourni par l’administration. Il atteste en outre n’avoir bénéficié au cours de son transport
+          d’aucune réduction de tarif à titre personnel.
+        </p>
+        <p className="text-justify">
+          Le soussigné certifie que les déplacements mentionnés au présent état ont eu lieu pour les besoins du service.
+        </p>
+        <p>
+          Arrêté par nous, ordonnateur, à la somme de : <strong>{o.totalNetEnLettres}</strong> (<strong className="font-mono">{dirhamsComptable(o.totalNet)} DH</strong>).
+        </p>
+        <p>
+          Régie de dépenses : {o.historique.regleLe
+            ? <strong className="font-mono">{dateFr(o.historique.regleLe.slice(0, 10))}</strong>
+            : <span className="inline-block w-40 border-b border-dotted border-slate-500 align-bottom">&nbsp;</span>}
+        </p>
+      </div>
 
       <div className="mb-4 grid grid-cols-3 gap-5">
         <CadreSignature mention="Certifié exact" titre="Le bénéficiaire" />
