@@ -20,13 +20,15 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../api';
+import { useAuth } from '../../auth';
 import { avecTri, EnTeteTri, useTri } from '../../composants/EnTeteTri';
 import Fenetre from '../../composants/Fenetre';
 import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dateFr, horodatageFr } from '../../format';
 import { modePdf, parametresUrl, useDiffere, useSignalPdf } from '../../hooks';
+import ImpressionJournal from './ImpressionJournal';
 
-type Categorie = 'missions' | 'personnel' | 'sessions' | 'securite';
+export type Categorie = 'missions' | 'personnel' | 'sessions' | 'securite';
 
 interface Entree {
   id: number;
@@ -43,7 +45,7 @@ interface Entree {
   utilisateur: { identifiant: string; nomComplet: string; role: 'admin' | 'responsable_admin' | 'responsable' } | null;
 }
 
-interface Resultat {
+export interface Resultat {
   total: number;
   page: number;
   taille: number;
@@ -51,15 +53,15 @@ interface Resultat {
   elements: Entree[];
 }
 
-const CATEGORIES: Record<Categorie, { libelle: string; detail: string; icone: LucideIcon; classe: string }> = {
+export const CATEGORIES: Record<Categorie, { libelle: string; detail: string; icone: LucideIcon; classe: string }> = {
   missions: { libelle: 'Missions & taux', detail: 'Ordres, barème, exports', icone: Layers, classe: 'border-cdc-100 bg-cdc-50 text-cdc-700' },
   personnel: { libelle: 'Personnel', detail: 'Magistrats & agents', icone: UserRound, classe: 'border-sky-200 bg-sky-50 text-sky-800' },
   sessions: { libelle: 'Sessions', detail: 'Connexions & déconnexions', icone: KeyRound, classe: 'border-amber-200 bg-amber-50 text-amber-800' },
   securite: { libelle: 'Sécurité', detail: 'Échecs, comptes, mots de passe', icone: ShieldAlert, classe: 'border-violet-200 bg-violet-50 text-violet-800' },
 };
 
-const ROLES = { admin: 'Admin', responsable_admin: 'Responsable admin', responsable: 'Responsable' } as const;
-const ENTITES: Record<string, string> = {
+export const ROLES = { admin: 'Admin', responsable_admin: 'Responsable admin', responsable: 'Responsable' } as const;
+export const ENTITES: Record<string, string> = {
   ordre_mission: 'Ordre de mission',
   fonctionnaire: 'Agent',
   utilisateur: 'Compte',
@@ -69,12 +71,15 @@ const ENTITES: Record<string, string> = {
 };
 
 /** Libellés lisibles des champs de détail les plus courants */
-const CHAMPS: Record<string, string> = {
+export const CHAMPS: Record<string, string> = {
   numero: 'N° ordre', numeroTracabilite: 'N° traçabilité', motif: 'Motif', document: 'Document', totalNet: 'Montant net',
   identifiant: 'Identifiant', ppr: 'PPR', nom: 'Nom', tentatives: 'Tentatives', compteInactif: 'Compte inactif',
   changements: 'Changements', lignes: 'Lignes exportées', filtres: 'Filtres', dateEffet: 'Date d’effet',
   referenceTexte: 'Texte de référence', role: 'Rôle', statut: 'Statut', agent: 'Agent (PPR)', avant: 'Avant', apres: 'Après',
   permissionsSupplementaires: 'Droits en plus', juridictionId: 'Juridiction (n°)',
+  annee: 'Exercice', trimestre: 'Trimestre', onglet: 'Onglet', colonnes: 'Colonnes', tri: 'Tri', sens: 'Sens',
+  triCumul: 'Tri des cumuls', sensCumul: 'Sens', categorie: 'Nature', entite: 'Entité', q: 'Recherche', du: 'Du', au: 'Au',
+  zone: 'Régime', corps: 'Corps', fonctionnaireId: 'Agent (n°)', agentNom: 'Agent',
 };
 
 const champ = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-cdc-600 focus:ring-2 focus:ring-cdc-100';
@@ -95,6 +100,7 @@ function Badge({ categorie }: { categorie: Categorie }) {
 
 export default function PageJournal() {
   const notifier = useNotifier();
+  const { utilisateur } = useAuth();
   // Filtres de départ lus dans l'adresse (PDF ouvert avec les filtres choisis)
   const [url] = useState(parametresUrl);
   const pdf = modePdf();
@@ -136,6 +142,14 @@ export default function PageJournal() {
   useSignalPdf(Boolean(data) && !isFetching, isError ? error.message : null);
 
   const actifs = Boolean(recherche || categorie || entite || role || du || au);
+  const ROLES_FILTRE: Record<string, string> = { admin: 'Administrateurs', responsable_admin: 'Responsables admin', responsable: 'Responsables', aucun: 'Sans compte' };
+  const libelleFiltres = [
+    du || au ? `Du ${du ? dateFr(du) : '…'} au ${au ? dateFr(au) : '…'}` : 'Toutes les dates',
+    categorie ? CATEGORIES[categorie].libelle : null,
+    entite ? ENTITES[entite] ?? entite : null,
+    role ? ROLES_FILTRE[role] ?? role : null,
+    q ? `« ${q} »` : null,
+  ].filter((x): x is string => Boolean(x));
   const nbPages = data ? Math.max(1, Math.ceil(data.total / data.taille)) : 1;
 
   function periode(jours: number | 'annee') {
@@ -168,7 +182,9 @@ export default function PageJournal() {
   }
 
   return (
-    <div className="space-y-5">
+    <>
+    {/* Écran ; à l'impression et dans le PDF, c'est la mise en page d'ImpressionJournal qui apparaît */}
+    <div className="space-y-5 print:hidden">
       <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
         <div>
           <p className="flex flex-wrap items-center gap-2 text-[11px] font-bold tracking-widest text-amber-700 uppercase">
@@ -371,6 +387,8 @@ export default function PageJournal() {
         </Fenetre>
       )}
     </div>
+    {data && <ImpressionJournal data={data} filtres={libelleFiltres} auteur={utilisateur?.nomComplet ?? ''} />}
+    </>
   );
 }
 
