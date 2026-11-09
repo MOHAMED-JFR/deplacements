@@ -76,7 +76,7 @@ export default function Connexion() {
                 value={identifiant}
                 onChange={(e) => setIdentifiant(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 py-2.5 pr-3 pl-9 text-sm outline-none focus:border-cdc-600 focus:ring-2 focus:ring-cdc-100"
-                placeholder="ex : admin.national"
+                placeholder="Votre identifiant"
               />
             </div>
 
