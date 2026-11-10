@@ -4,6 +4,7 @@ import {
   Car,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   FileText,
   FileX,
   Globe2,
@@ -23,6 +24,7 @@ import { aujourdhui, dateFr, dirhams } from '../../format';
 import { useDiffere } from '../../hooks';
 import { useReferentiels } from '../../referentiels';
 import { LIBELLE_REGLEMENT, LIBELLE_TRANSPORT, type OrdreMission, type PageOrdres as PageResultat, type StatutOrdre, type Zone } from '../../types';
+import { FILES_ATTENTE, useEnAttente } from './enAttente';
 import FormulaireOrdre from './FormulaireOrdre';
 import { urlPdfOrdre } from './impression/PageImpression';
 
@@ -34,6 +36,8 @@ export default function PageOrdres() {
   const { tri, basculer } = useTri<'numero' | 'agent' | 'date' | 'montant'>();
   const navigate = useNavigate();
   const { data: referentiels } = useReferentiels();
+  const { data: attente } = useEnAttente();
+  const files = FILES_ATTENTE.filter((f) => attente && attente[f.cle] !== null);
 
   const [recherche, setRecherche] = useState('');
   const [zone, setZone] = useState<Zone | ''>('');
@@ -118,6 +122,30 @@ export default function PageOrdres() {
 
       {/* Filtres */}
       <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        {/* À traiter : un clic filtre la liste sur ce que l'utilisateur doit faire (selon ses droits) */}
+        {files.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
+            <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
+              <ClipboardList className="h-4 w-4 text-cdc-600" /> À traiter :
+            </span>
+            {files.map((f) => {
+              const n = attente![f.cle] ?? 0;
+              const actif = statut === f.statut;
+              return (
+                <button key={f.cle} type="button" title={f.aide} aria-pressed={actif}
+                  onClick={() => setStatut(actif ? '' : f.statut)}
+                  className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium transition ${
+                    actif ? 'border-cdc-700 bg-cdc-700 text-white' : n > 0 ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100' : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+                  }`}>
+                  {f.libelle}
+                  <span className={`min-w-6 rounded-full px-1.5 text-center font-mono text-xs font-bold ${
+                    actif ? 'bg-white text-cdc-800' : n > 0 ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-500'
+                  }`}>{n}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />

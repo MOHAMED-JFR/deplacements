@@ -24,6 +24,13 @@ export class OrdresController {
     return this.service.simuler(u, dto);
   }
 
+  /** Nombre d'ordres en attente d'une action de l'utilisateur (pastille du menu, filtres rapides) */
+  @Get('en-attente')
+  @Permission('ordres.voir')
+  enAttente(@Utilisateur() u: UtilisateurConnecte) {
+    return this.service.enAttente(u);
+  }
+
   @Get(':uid')
   @Permission('ordres.voir')
   detail(@Utilisateur() u: UtilisateurConnecte, @Param('uid', UidPipe) uid: string) {

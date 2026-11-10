@@ -108,6 +108,24 @@ export class OrdresService {
     };
   }
 
+  /**
+   * Ordres qui attendent une action de l'utilisateur, dans son périmètre :
+   * brouillons à enregistrer, ordres à viser, ordres à régler.
+   * null = l'utilisateur n'a pas le droit de faire cette action (rien à lui signaler).
+   */
+  async enAttente(u: UtilisateurConnecte) {
+    const compter = (statut: StatutOrdre, permission: string) =>
+      u.permissions.includes(permission)
+        ? this.prisma.ordreMission.count({ where: { ...this.perimetre(u), statut } })
+        : null;
+    const [brouillons, aViser, aRegler] = await Promise.all([
+      compter('brouillon', 'ordres.creer'),
+      compter('enregistre', 'ordres.viser'),
+      compter('vise', 'ordres.regler'),
+    ]);
+    return { brouillons, aViser, aRegler };
+  }
+
   async detail(u: UtilisateurConnecte, uid: string) {
     return this.serialiser(await this.charger(u, uid));
   }

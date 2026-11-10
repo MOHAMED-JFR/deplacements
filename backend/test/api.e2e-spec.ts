@@ -209,6 +209,28 @@ describe('Ordres de mission : cycle complet', () => {
     expect(a2.body.numeroTracabilite).not.toBe(b1.body.numeroTracabilite);
   });
 
+  it('en attente : compte ce que chacun doit traiter, selon ses droits', async () => {
+    const attente = async (s: typeof sessions.admin) => (await s.get('/api/ordres-mission/en-attente').expect(200)).body;
+
+    // Responsable de CRC (consultation seule) : aucune action à lui signaler
+    expect(await attente(sessions.respA)).toEqual({ brouillons: null, aViser: null, aRegler: null });
+    // Le responsable admin vise mais ne règle pas ; le régisseur règle
+    const avant = await attente(sessions.respAdmin);
+    expect(avant.aRegler).toBeNull();
+    const regisseurAvant = await attente(sessions.regisseur);
+
+    const o = await sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H)
+      .send(ordre(ids.agentB, [{ departLe: '2026-07-20T05:00', retourLe: '2026-07-20T21:00' }])).expect(201);
+    expect((await attente(sessions.respAdmin)).aViser).toBe(avant.aViser + 1);
+
+    await sessions.respAdmin.post(`/api/ordres-mission/${o.body.uid}/viser`).set(H).expect(200);
+    expect((await attente(sessions.respAdmin)).aViser).toBe(avant.aViser);
+    expect((await attente(sessions.regisseur)).aRegler).toBe(regisseurAvant.aRegler + 1);
+
+    await sessions.regisseur.post(`/api/ordres-mission/${o.body.uid}/regler`).set(H).expect(200);
+    expect((await attente(sessions.regisseur)).aRegler).toBe(regisseurAvant.aRegler);
+  });
+
   it('réglé seulement après visa, et seulement par le régisseur', async () => {
     await sessions.regisseur.post(`/api/ordres-mission/${uid}/regler`).set(H).expect(409); // pas encore visé
     await sessions.respAdmin.post(`/api/ordres-mission/${uid}/viser`).set(H).expect(200);
@@ -344,6 +366,19 @@ describe('Situation des déplacements', () => {
     await classeur.xlsx.load(Uint8Array.from(r.body as Buffer).buffer);
     expect(classeur.worksheets.map((f) => f.name)).toEqual(['Synthèse', 'Détail', 'Par agent', 'Par juridiction']);
     expect(classeur.getWorksheet('Détail')!.rowCount).toBe(3); // en-tête + 2 ordres
+    expect(classeur.getWorksheet('Détail')!.columnCount).toBe(18); // sans choix : toutes les colonnes
+
+    // Colonnes choisies à l'écran : le fichier ne garde qu'elles (le N° d'ordre reste toujours)
+    const choix = await sessions.respAdmin
+      .get(`/api/situation/export?annee=2026&juridictionId=${ids.a}&colonnes=agent,periode,net`)
+      .buffer(true)
+      .parse(binaire)
+      .expect(200);
+    const reduit = new ExcelJS.Workbook();
+    await reduit.xlsx.load(Uint8Array.from(choix.body as Buffer).buffer);
+    const enTetes = (reduit.getWorksheet('Détail')!.getRow(1).values as unknown[]).filter(Boolean);
+    expect(enTetes).toEqual(['N° ordre', 'Bénéficiaire', 'PPR', 'Départ', 'Retour', 'Total net']);
+    await sessions.respAdmin.get('/api/situation/export?colonnes=%3Cscript%3E').expect(400);
 
     const trace = await prisma.journalAudit.findFirst({ where: { action: 'situation.exporter' }, orderBy: { id: 'desc' } });
     expect(trace?.details).toMatchObject({ lignes: 2 });

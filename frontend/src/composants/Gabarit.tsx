@@ -13,6 +13,7 @@ import {
 import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { useAuth } from '../auth';
+import { totalEnAttente, useEnAttente } from '../pages/ordres/enAttente';
 import BoiteConfirmation from './BoiteConfirmation';
 import Fenetre from './Fenetre';
 import FormulaireMotDePasse from './FormulaireMotDePasse';
@@ -46,6 +47,14 @@ export default function Gabarit() {
   const [motDePasse, setMotDePasse] = useState(false);
   const notifier = useNotifier();
   const liens = LIENS.filter((l) => peut(l.permission));
+  // Pastille du menu : ordres qui attendent une action de l'utilisateur
+  const aTraiter = totalEnAttente(useEnAttente().data);
+  const pastille = (l: Lien) =>
+    l.vers === '/' && aTraiter > 0 ? (
+      <span className="rounded-full bg-or-500 px-1.5 text-xs font-bold text-slate-900" title={`${aTraiter} ordre(s) à traiter`}>
+        {aTraiter}<span className="sr-only"> ordre(s) à traiter</span>
+      </span>
+    ) : null;
 
   const classeLien = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium transition ${
@@ -96,7 +105,7 @@ export default function Gabarit() {
           <div className="mx-auto hidden max-w-7xl overflow-x-auto px-2 [scrollbar-width:none] md:flex">
             {liens.map((l) => (
               <NavLink key={l.vers} to={l.vers} end={l.vers === '/'} className={classeLien}>
-                <l.icone className="h-4 w-4" /> {l.libelle}
+                <l.icone className="h-4 w-4" /> {l.libelle} {pastille(l)}
               </NavLink>
             ))}
           </div>
@@ -110,7 +119,7 @@ export default function Gabarit() {
                   className={classeLien}
                   onClick={() => setMenuOuvert(false)}
                 >
-                  <l.icone className="h-4 w-4" /> {l.libelle}
+                  <l.icone className="h-4 w-4" /> {l.libelle} {pastille(l)}
                 </NavLink>
               ))}
               <button
