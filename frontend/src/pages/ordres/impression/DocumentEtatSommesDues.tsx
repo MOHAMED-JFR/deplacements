@@ -89,10 +89,12 @@ export default function DocumentEtatSommesDues({ o, imprimePar }: { o: OrdreMiss
         </p>
       </div>
 
-      <div className="mb-4 grid grid-cols-3 gap-5">
-        <CadreSignature mention="Certifié exact" titre="Le bénéficiaire" />
+      <div className="mb-4 grid grid-cols-4 gap-3">
+        {/* « Pour acquit » : signé par celui qui reçoit la somme, donc le bénéficiaire */}
+        <CadreSignature mention="Pour acquit" titre="Le bénéficiaire" />
+        <CadreSignature titre="Certifié service fait" sousTitre="Signature et cachet" />
         <CadreSignature titre="L’Ordonnateur" sousTitre="Signature et cachet" />
-        <CadreSignature mention="Pour acquit" titre="Le Régisseur" />
+        <CadreSignature titre="Le Régisseur" sousTitre="Signature et cachet" />
       </div>
 
       {(o.historique.viseLe || o.historique.regleLe) && (
