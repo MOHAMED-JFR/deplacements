@@ -83,3 +83,11 @@ export class SituationDto {
   @IsIn(SENS)
   sens?: Sens;
 }
+
+/** Filtres + colonnes du registre choisies à l'écran (export Excel et PDF) */
+export class SituationColonnesDto extends SituationDto {
+  /** Clés des colonnes séparées par des virgules ; absent = toutes les colonnes */
+  @IsOptional()
+  @Matches(/^[a-zA-Z]{2,20}(,[a-zA-Z]{2,20}){0,19}$/)
+  colonnes?: string;
+}

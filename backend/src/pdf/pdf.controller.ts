@@ -1,5 +1,5 @@
 import { Controller, Get, HttpException, Logger, Param, Query, Req, Res } from '@nestjs/common';
-import { IsIn, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { IsIn, IsOptional, IsString, Length } from 'class-validator';
 import { SENS } from '../commun/tri.js';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
@@ -8,7 +8,7 @@ import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import { JournalDto } from '../journal/journal.dto.js';
 import { OrdresService } from '../ordres/ordres.service.js';
 import { UidPipe } from '../ordres/uid.pipe.js';
-import { SituationDto } from '../situation/situation.dto.js';
+import { SituationColonnesDto } from '../situation/situation.dto.js';
 import { PdfService, type OptionsPdf } from './pdf.service.js';
 
 const DOCUMENTS = {
@@ -16,15 +16,10 @@ const DOCUMENTS = {
   'etat-sommes-dues': { audit: 'etat_sommes_dues', fichier: 'Etat_sommes_dues' },
 } as const;
 
-export class SituationPdfDto extends SituationDto {
+export class SituationPdfDto extends SituationColonnesDto {
   @IsOptional()
   @IsIn(['registre', 'agents', 'juridictions', 'mois'])
   onglet?: string;
-
-  /** Colonnes du registre choisies à l'écran (clés séparées par des virgules) */
-  @IsOptional()
-  @Matches(/^[a-zA-Z]{2,20}(,[a-zA-Z]{2,20}){0,19}$/)
-  colonnes?: string;
 
   /** Tri des onglets de cumul (par agent, juridiction, mois) */
   @IsOptional()

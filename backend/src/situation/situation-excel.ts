@@ -35,7 +35,40 @@ function feuille(
   return f;
 }
 
-export async function genererExcel(s: Situation, lignes: Lignes, filtresTexte: string[], auteur: string) {
+/**
+ * Colonnes de la feuille « Détail », dans l'ordre du registre à l'écran.
+ * `ecran` : clé de la colonne à l'écran qui les fait apparaître (une colonne de l'écran peut en donner plusieurs ici).
+ */
+const COLONNES_DETAIL: { ecran: string; titre: string; cle: string; largeur: number; montant?: boolean }[] = [
+  { ecran: 'numero', titre: 'N° ordre', cle: 'numero', largeur: 22 },
+  { ecran: 'tracabilite', titre: 'N° traçabilité', cle: 'numeroTracabilite', largeur: 17 },
+  { ecran: 'dateOrdre', titre: 'Date OM', cle: 'dateOrdre', largeur: 11 },
+  { ecran: 'statut', titre: 'Statut', cle: 'statut', largeur: 11 },
+  { ecran: 'agent', titre: 'Bénéficiaire', cle: 'agent', largeur: 26 },
+  { ecran: 'agent', titre: 'PPR', cle: 'ppr', largeur: 10 },
+  { ecran: 'grade', titre: 'Grade', cle: 'grade', largeur: 30 },
+  { ecran: 'juridiction', titre: 'Juridiction', cle: 'juridiction', largeur: 15 },
+  { ecran: 'destination', titre: 'Zone', cle: 'zone', largeur: 10 },
+  { ecran: 'destination', titre: 'Destinations', cle: 'destinations', largeur: 28 },
+  { ecran: 'destination', titre: 'Pays', cle: 'pays', largeur: 14 },
+  { ecran: 'periode', titre: 'Départ', cle: 'debut', largeur: 17 },
+  { ecran: 'periode', titre: 'Retour', cle: 'fin', largeur: 17 },
+  { ecran: 'jours', titre: 'Jours', cle: 'nbJours', largeur: 7 },
+  { ecran: 'taux', titre: 'Taux', cle: 'nbTaux', largeur: 7 },
+  { ecran: 'sejour', titre: 'Séjour', cle: 'sejour', largeur: 14, montant: true },
+  { ecran: 'annexes', titre: 'Frais annexes', cle: 'annexes', largeur: 14, montant: true },
+  { ecran: 'net', titre: 'Total net', cle: 'net', largeur: 14, montant: true },
+];
+
+/** Colonnes de « Détail » à exporter : celles choisies à l'écran (le N° d'ordre reste toujours), ou toutes par défaut */
+export function colonnesDetail(choisies?: string[]) {
+  if (!choisies?.length) return COLONNES_DETAIL;
+  const garder = new Set([...choisies, 'numero']);
+  return COLONNES_DETAIL.filter((c) => garder.has(c.ecran));
+}
+
+/** @param colonnes clés des colonnes du registre choisies à l'écran ; absent = toutes */
+export async function genererExcel(s: Situation, lignes: Lignes, filtresTexte: string[], auteur: string, colonnes?: string[]) {
   const classeur = new ExcelJS.Workbook();
   classeur.creator = 'Cour des comptes — Indemnités de déplacement';
   classeur.created = new Date();
@@ -70,26 +103,7 @@ export async function genererExcel(s: Situation, lignes: Lignes, filtresTexte: s
   feuille(
     classeur,
     'Détail',
-    [
-      { titre: 'N° ordre', cle: 'numero', largeur: 22 },
-      { titre: 'N° traçabilité', cle: 'numeroTracabilite', largeur: 17 },
-      { titre: 'Date OM', cle: 'dateOrdre', largeur: 11 },
-      { titre: 'Statut', cle: 'statut', largeur: 11 },
-      { titre: 'Zone', cle: 'zone', largeur: 10 },
-      { titre: 'Juridiction', cle: 'juridiction', largeur: 15 },
-      { titre: 'Bénéficiaire', cle: 'agent', largeur: 26 },
-      { titre: 'PPR', cle: 'ppr', largeur: 10 },
-      { titre: 'Grade', cle: 'grade', largeur: 30 },
-      { titre: 'Destinations', cle: 'destinations', largeur: 28 },
-      { titre: 'Pays', cle: 'pays', largeur: 14 },
-      { titre: 'Départ', cle: 'debut', largeur: 17 },
-      { titre: 'Retour', cle: 'fin', largeur: 17 },
-      { titre: 'Taux', cle: 'nbTaux', largeur: 7 },
-      { titre: 'Jours', cle: 'nbJours', largeur: 7 },
-      { titre: 'Séjour', cle: 'sejour', largeur: 14, montant: true },
-      { titre: 'Frais annexes', cle: 'annexes', largeur: 14, montant: true },
-      { titre: 'Total net', cle: 'net', largeur: 14, montant: true },
-    ],
+    colonnesDetail(colonnes),
     lignes.map((l) => ({
       ...l,
       statut: STATUTS[l.statut] ?? l.statut,

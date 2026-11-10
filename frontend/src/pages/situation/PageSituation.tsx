@@ -227,7 +227,9 @@ export default function PageSituation() {
   async function exporter() {
     setExport(true);
     try {
-      const r = await fetch(`/api/situation/export?${filtres}`, { credentials: 'same-origin' });
+      const p = new URLSearchParams(filtres);
+      p.set('colonnes', colonnes.join(',')); // mêmes colonnes qu'à l'écran et dans le PDF
+      const r = await fetch(`/api/situation/export?${p}`, { credentials: 'same-origin' });
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.message ?? 'Export impossible.');
       const nom = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'situation.xlsx';
       const url = URL.createObjectURL(await r.blob());

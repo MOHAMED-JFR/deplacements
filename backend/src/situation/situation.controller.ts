@@ -4,7 +4,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { Permission, Utilisateur } from '../auth/decorateurs.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import { genererExcel } from './situation-excel.js';
-import { SituationDto } from './situation.dto.js';
+import { SituationColonnesDto, SituationDto } from './situation.dto.js';
 import { SituationService } from './situation.service.js';
 
 @Controller('situation')
@@ -26,13 +26,13 @@ export class SituationController {
   @Permission('situation.voir', 'situation.exporter')
   async exporter(
     @Utilisateur() u: UtilisateurConnecte,
-    @Query() f: SituationDto,
+    @Query() f: SituationColonnesDto,
     @Req() req: Request,
     @Res() res: Response,
   ) {
     const [situation, lignes] = await Promise.all([this.service.situation(u, f), this.service.lignes(u, f)]);
     const filtres = descriptionFiltres(f);
-    const fichier = await genererExcel(situation, lignes, filtres, u.nomComplet);
+    const fichier = await genererExcel(situation, lignes, filtres, u.nomComplet, f.colonnes?.split(','));
 
     await this.audit.journaliser({
       action: 'situation.exporter',
