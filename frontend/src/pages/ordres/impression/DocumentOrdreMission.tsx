@@ -75,28 +75,6 @@ export default function DocumentOrdreMission({ o, imprimePar }: { o: OrdreMissio
         <CadreSignature titre="L’Ordonnateur" sousTitre="Signature et cachet" />
       </div>
 
-      <section className="eviter-coupure">
-        <h2 className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-700 uppercase">Visas des autorités des lieux de mission</h2>
-        <table className="w-full border-collapse text-[11px]">
-          <thead className="bg-slate-100">
-            <tr>
-              <th className={cellule}>Lieu</th>
-              <th className={cellule}>Arrivée le (date, heure, cachet)</th>
-              <th className={cellule}>Départ le (date, heure, cachet)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {o.deplacements.map((d) => (
-              <tr key={d.numeroEtape}>
-                <td className={`${cellule} w-40 font-semibold`}>{d.destination}</td>
-                <td className={`${cellule} h-16`} />
-                <td className={`${cellule} h-16`} />
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-
       <PiedDocument o={o} imprimePar={imprimePar} />
     </article>
   );
