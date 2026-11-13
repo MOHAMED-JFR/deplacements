@@ -98,17 +98,17 @@ export default function SectionComptes() {
       ) : isError ? (
         <p className="p-6 text-sm text-red-700">{error.message}</p>
       ) : (
-        <div className="grid gap-4 p-5 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 md:grid-cols-2">
           {comptes.map((c) => {
             const admin = c.role.code === 'admin';
             return (
-              <article key={c.id} className={`flex flex-col rounded-xl border p-4 ${admin ? 'border-or-400 bg-amber-50/40' : c.actif ? 'border-slate-200' : 'border-slate-200 bg-slate-50 opacity-75'}`}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold text-slate-900">{c.nomComplet}</p>
-                    <p className="font-mono text-xs text-slate-500">{c.identifiant}</p>
+              <article key={c.id} className={`flex min-w-0 flex-col rounded-xl border p-4 ${admin ? 'border-or-400 bg-amber-50/40' : c.actif ? 'border-slate-200' : 'border-slate-200 bg-slate-50 opacity-75'}`}>
+                <div className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between">
+                  <div className="min-w-0 max-w-full">
+                    <p className="font-semibold break-words text-slate-900">{c.nomComplet}</p>
+                    <p className="font-mono text-xs break-all text-slate-500">{c.identifiant}</p>
                   </div>
-                  <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-bold ${BADGE_ROLE[c.role.code]}`}>{c.role.libelle}</span>
+                  <span className={`max-w-full rounded-md border px-2 py-0.5 text-[11px] font-bold sm:shrink-0 ${BADGE_ROLE[c.role.code]}`}>{c.role.libelle}</span>
                 </div>
 
                 <dl className="mt-3 space-y-1 text-xs text-slate-600">
@@ -126,9 +126,9 @@ export default function SectionComptes() {
                   ))}
                 </div>
 
-                <div className="mt-auto flex flex-wrap justify-end gap-1 pt-3">
+                <div className="mt-auto flex flex-wrap gap-1 pt-3 sm:justify-end">
                   {admin ? (
-                    <span className="flex items-center gap-1 text-xs text-amber-800"><Lock className="h-3.5 w-3.5" /> Compte racine protégé — mot de passe via « Mot de passe » en haut</span>
+                    <span className="flex items-start gap-1 text-xs text-amber-800"><Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Compte racine protégé — mot de passe via « Mot de passe » en haut</span>
                   ) : (
                     <>
                       <button type="button" onClick={() => setEdition(c)} className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"><Pencil className="h-3.5 w-3.5" /> Modifier</button>
