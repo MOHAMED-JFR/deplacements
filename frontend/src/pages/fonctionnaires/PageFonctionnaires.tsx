@@ -6,6 +6,7 @@ import {
   CreditCard,
   LayoutGrid,
   LoaderCircle,
+  History,
   Pencil,
   Plus,
   Search,
@@ -14,6 +15,7 @@ import {
   UserX,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
@@ -102,6 +104,8 @@ export default function PageFonctionnaires() {
   const gradeParId = new Map<number, Grade>(referentiels?.grades.map((g) => [g.id, g]) ?? []);
   const nbPages = data ? Math.max(1, Math.ceil(data.total / data.taille)) : 1;
   const peutModifier = peut('fonctionnaires.modifier');
+  // L'historique montre des ordres de mission : il faut aussi le droit de les consulter
+  const peutHistorique = peut('ordres.voir');
   const peutSupprimer = peut('fonctionnaires.supprimer');
 
   const puce = (actif: boolean) =>
@@ -217,7 +221,9 @@ export default function PageFonctionnaires() {
                 return (
                   <article key={f.id} className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <div className="flex items-start justify-between gap-2">
-                      <h2 className="font-bold text-slate-900">{f.nom} {f.prenom}</h2>
+                      <h2 className="font-bold text-slate-900">
+                        {peutHistorique ? <Link to={`/fonctionnaires/${f.id}`} className="hover:text-cdc-700 hover:underline">{f.nom} {f.prenom}</Link> : <>{f.nom} {f.prenom}</>}
+                      </h2>
                       <BadgeCorps corps={f.grade.corps} />
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
@@ -244,7 +250,7 @@ export default function PageFonctionnaires() {
 
                     <div className="mt-auto flex items-center justify-between pt-4 text-xs text-slate-500">
                       <span>Résidence : {f.residence ?? '—'}</span>
-                      <Actions f={f} peutModifier={peutModifier} peutSupprimer={peutSupprimer}
+                      <Actions f={f} peutHistorique={peutHistorique} peutModifier={peutModifier} peutSupprimer={peutSupprimer}
                         onModifier={() => setFormulaire({ ouvert: true, agent: f })} onSupprimer={() => setASupprimer(f)} />
                     </div>
                   </article>
@@ -268,14 +274,16 @@ export default function PageFonctionnaires() {
                 <tbody className="divide-y divide-slate-100">
                   {data.elements.map((f) => (
                     <tr key={f.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-semibold text-slate-900">{f.nom} {f.prenom}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        {peutHistorique ? <Link to={`/fonctionnaires/${f.id}`} className="hover:text-cdc-700 hover:underline">{f.nom} {f.prenom}</Link> : <>{f.nom} {f.prenom}</>}
+                      </td>
                       <td className="px-4 py-3 font-mono">{f.ppr}</td>
                       <td className="px-4 py-3 font-mono text-slate-600">{f.cin}</td>
                       <td className="px-4 py-3"><div>{f.grade.libelle}</div><BadgeCorps corps={f.grade.corps} /></td>
                       <td className="px-4 py-3">{f.juridiction.code}</td>
                       <td className="px-4 py-3 text-slate-600">{f.service?.nom ?? '—'}</td>
                       <td className="px-4 py-3 text-right">
-                        <Actions f={f} peutModifier={peutModifier} peutSupprimer={peutSupprimer}
+                        <Actions f={f} peutHistorique={peutHistorique} peutModifier={peutModifier} peutSupprimer={peutSupprimer}
                           onModifier={() => setFormulaire({ ouvert: true, agent: f })} onSupprimer={() => setASupprimer(f)} />
                       </td>
                     </tr>
@@ -336,6 +344,7 @@ export default function PageFonctionnaires() {
 
 function Actions(props: {
   f: Fonctionnaire;
+  peutHistorique: boolean;
   peutModifier: boolean;
   peutSupprimer: boolean;
   onModifier: () => void;
@@ -344,6 +353,12 @@ function Actions(props: {
   const nom = `${props.f.nom} ${props.f.prenom}`;
   return (
     <span className="inline-flex gap-1">
+      {props.peutHistorique && (
+        <Link to={`/fonctionnaires/${props.f.id}`} title="Historique des missions" aria-label={`Historique des missions de ${nom}`}
+          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-cdc-700">
+          <History className="h-4 w-4" />
+        </Link>
+      )}
       {props.peutModifier && (
         <button type="button" onClick={props.onModifier} title="Modifier" aria-label={`Modifier ${nom}`}
           className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-cdc-700">

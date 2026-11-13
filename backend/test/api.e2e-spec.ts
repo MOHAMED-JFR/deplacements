@@ -314,6 +314,26 @@ describe('Périmètre du rôle "responsable"', () => {
   });
 });
 
+describe('Historique des missions d’un agent', () => {
+  it('liste les ordres de l’agent et les cumule par année (brouillons hors cumul)', async () => {
+    const r = await sessions.respAdmin.get(`/api/fonctionnaires/${ids.agentA}/missions`).expect(200);
+    expect(r.body.agent.id).toBe(ids.agentA);
+    expect(r.body.ordres.length).toBeGreaterThan(0);
+
+    const fermes = r.body.ordres.filter((o: { statut: string; annee: number }) => o.statut !== 'brouillon' && o.annee === 2026);
+    const annee = r.body.parAnnee.find((a: { annee: number }) => a.annee === 2026);
+    expect(annee.nbMissions).toBe(fermes.length);
+    const somme = fermes.reduce((t: number, o: { net: string }) => t + Math.round(Number(o.net) * 100), 0) / 100;
+    expect(Number(annee.totalNet)).toBe(somme);
+    expect(Number(annee.montantRegle) + Number(annee.montantEnCours)).toBeCloseTo(somme, 2);
+  });
+
+  it('respecte le périmètre : un responsable ne voit pas un agent d’une autre juridiction', async () => {
+    await sessions.respA.get(`/api/fonctionnaires/${ids.agentB}/missions`).expect(404);
+    await sessions.respA.get(`/api/fonctionnaires/${ids.agentA}/missions`).expect(200);
+  });
+});
+
 describe('Situation des déplacements', () => {
   /** Lit une réponse binaire (fichier Excel) */
   const binaire = (res: unknown, cb: (e: Error | null, body: Buffer) => void) => {

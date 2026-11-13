@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { enCentimes, enDirhams } from '../indemnites/montants.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { Sens } from '../commun/tri.js';
 import type { FonctionnaireDto, ListeFonctionnairesDto, TRIS_FONCTIONNAIRES } from './fonctionnaire.dto.js';
@@ -79,6 +80,86 @@ export class FonctionnairesService {
     // 404 (et non 403) : on ne révèle pas l'existence d'un agent hors périmètre
     if (!f) throw new NotFoundException('Agent introuvable.');
     return f;
+  }
+
+  /**
+   * Historique des missions d'un agent : ses ordres (du plus récent au plus ancien) et les cumuls par année.
+   * Les brouillons figurent dans la liste mais pas dans les cumuls (ce ne sont pas des engagements).
+   * Un "responsable" ne voit que les ordres de sa juridiction.
+   */
+  async missions(u: UtilisateurConnecte, id: number) {
+    const agent = await this.trouver(u, id);
+    const ordres = await this.prisma.ordreMission.findMany({
+      where: { fonctionnaireId: id, deletedAt: null, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}) },
+      select: {
+        uid: true,
+        numero: true,
+        statut: true,
+        zone: true,
+        annee: true,
+        dateOrdre: true,
+        objet: true,
+        paysDestination: true,
+        totalNet: true,
+        juridiction: { select: { code: true } },
+        deplacements: {
+          select: { lieuDepart: true, destination: true, lieuRetour: true, departLe: true, retourLe: true, nbJours: true, nbTaux: true, modeCalcul: true },
+          orderBy: { numeroEtape: 'asc' },
+        },
+      },
+      orderBy: [{ dateOrdre: 'desc' }, { id: 'desc' }],
+      take: 5000,
+    });
+
+    interface Cumul { nbMissions: number; nbJours: number; net: number; regle: number; enCours: number }
+    const annees = new Map<number, Cumul>();
+    const lignes = ordres.map((o) => {
+      const d = o.deplacements;
+      const nbJours = d.reduce((t, x) => t + x.nbJours, 0);
+      const net = enCentimes(o.totalNet.toFixed(2));
+      if (o.statut !== 'brouillon') {
+        if (!annees.has(o.annee)) annees.set(o.annee, { nbMissions: 0, nbJours: 0, net: 0, regle: 0, enCours: 0 });
+        const c = annees.get(o.annee)!;
+        c.nbMissions++;
+        c.nbJours += nbJours;
+        c.net += net;
+        if (o.statut === 'regle') c.regle += net;
+        else c.enCours += net;
+      }
+      return {
+        uid: o.uid,
+        numero: o.numero,
+        statut: o.statut,
+        zone: o.zone,
+        annee: o.annee,
+        dateOrdre: o.dateOrdre.toISOString().slice(0, 10),
+        juridiction: o.juridiction.code,
+        objet: o.objet,
+        pays: o.paysDestination,
+        etapes: d.map((x) => ({ lieuDepart: x.lieuDepart, destination: x.destination, lieuRetour: x.lieuRetour })),
+        debut: d[0] ? d[0].departLe.toISOString().slice(0, 16) : '',
+        fin: d.length ? d[d.length - 1].retourLe.toISOString().slice(0, 16) : '',
+        modeCalcul: d[0]?.modeCalcul ?? 'par_taux',
+        nbJours,
+        nbTaux: d.reduce((t, x) => t + x.nbTaux, 0),
+        net: enDirhams(net),
+      };
+    });
+
+    return {
+      agent,
+      parAnnee: [...annees]
+        .sort(([a], [b]) => b - a)
+        .map(([annee, c]) => ({
+          annee,
+          nbMissions: c.nbMissions,
+          nbJours: c.nbJours,
+          totalNet: enDirhams(c.net),
+          montantRegle: enDirhams(c.regle),
+          montantEnCours: enDirhams(c.enCours),
+        })),
+      ordres: lignes,
+    };
   }
 
   async creer(u: UtilisateurConnecte, dto: FonctionnaireDto, req: Request) {

@@ -13,6 +13,7 @@ import PageJournal from './pages/journal/PageJournal';
 import PageParametres from './pages/parametres/PageParametres';
 import PageSituation from './pages/situation/PageSituation';
 import PageFonctionnaires from './pages/fonctionnaires/PageFonctionnaires';
+import PageDetailFonctionnaire from './pages/fonctionnaires/PageDetailFonctionnaire';
 
 /** Affiche la page seulement si l'utilisateur est connecté (et a la permission demandée). */
 function Protege({ permission, children }: { permission?: string; children: ReactNode }) {
@@ -52,6 +53,7 @@ export default function App() {
         <Route index element={<Protege permission="ordres.voir"><PageOrdres /></Protege>} />
         <Route path="ordres/:uid" element={<Protege permission="ordres.voir"><PageDetailOrdre /></Protege>} />
         <Route path="fonctionnaires" element={<Protege permission="fonctionnaires.voir"><PageFonctionnaires /></Protege>} />
+        <Route path="fonctionnaires/:id" element={<Protege permission="fonctionnaires.voir"><PageDetailFonctionnaire /></Protege>} />
         <Route path="situation" element={<Protege permission="situation.voir"><PageSituation /></Protege>} />
         <Route path="parametres" element={<Protege permission="utilisateurs.gerer"><PageParametres /></Protege>} />
         <Route path="journal" element={<Protege permission="journal.voir"><PageJournal /></Protege>} />

@@ -33,6 +33,13 @@ export class FonctionnairesController {
     return this.service.trouver(u, id);
   }
 
+  /** Historique des missions de l'agent et cumuls par année */
+  @Get(':id/missions')
+  @Permission('fonctionnaires.voir', 'ordres.voir')
+  missions(@Utilisateur() u: UtilisateurConnecte, @Param('id', ParseIntPipe) id: number) {
+    return this.service.missions(u, id);
+  }
+
   @Post()
   @Permission('fonctionnaires.creer')
   creer(@Utilisateur() u: UtilisateurConnecte, @Body() dto: FonctionnaireDto, @Req() req: Request) {
