@@ -131,6 +131,21 @@ export class ComptesService {
     return this.trouver(id);
   }
 
+  /** Lève le blocage dû aux échecs de connexion, sans changer le mot de passe. */
+  async debloquer(admin: UtilisateurConnecte, id: number, req: Request) {
+    const c = await this.cible(admin, id);
+    await this.prisma.utilisateur.update({ where: { id }, data: { tentativesEchouees: 0, bloqueJusqua: null } });
+    await this.audit.journaliser({
+      action: 'compte.debloquer',
+      utilisateurId: admin.id,
+      entite: 'utilisateur',
+      entiteId: id,
+      details: { identifiant: c.identifiant },
+      req,
+    });
+    return this.trouver(id);
+  }
+
   /** Désactivation (et non suppression) : l'historique et le journal restent liés au compte. */
   async activer(admin: UtilisateurConnecte, id: number, actif: boolean, req: Request) {
     const c = await this.cible(admin, id);

@@ -40,6 +40,7 @@ export const EVENEMENTS: Record<string, { libelle: string; categorie: Categorie 
   'compte.modifier': { libelle: 'Modification d’un compte (rôle, droits)', categorie: 'securite' },
   'compte.reinitialiser_mot_de_passe': { libelle: 'Réinitialisation d’un mot de passe', categorie: 'securite' },
   'compte.activer': { libelle: 'Réactivation d’un compte', categorie: 'securite' },
+  'compte.debloquer': { libelle: 'Déblocage d’un compte (échecs de connexion)', categorie: 'securite' },
   'compte.desactiver': { libelle: 'Désactivation d’un compte', categorie: 'securite' },
   'journal.exporter': { libelle: 'Export du journal d’audit', categorie: 'securite' },
   'journal.imprimer': { libelle: 'PDF du journal d’audit', categorie: 'securite' },

@@ -24,7 +24,11 @@ const production = process.env.NODE_ENV === 'production';
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validerEnv }),
     // Limite générale : 300 requêtes / minute / adresse IP
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
+    // (sauf pendant les tests automatiques, qui enchaînent volontairement les connexions)
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60_000, limit: 300 }],
+      skipIf: () => process.env.NODE_ENV === 'test',
+    }),
     // En production, le serveur sert aussi l'application React compilée
     ...(production
       ? [

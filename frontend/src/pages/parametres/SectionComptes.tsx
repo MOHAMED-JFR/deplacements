@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, KeyRound, LoaderCircle, Lock, Pencil, Power, ShieldCheck, UserPlus } from 'lucide-react';
+import { Copy, KeyRound, LoaderCircle, Lock, LockOpen, Pencil, Power, ShieldCheck, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api } from '../../api';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
@@ -52,6 +52,7 @@ export default function SectionComptes() {
   const [edition, setEdition] = useState<Compte | 'nouveau' | null>(null);
   const [reinitialiser, setReinitialiser] = useState<Compte | null>(null);
   const [activation, setActivation] = useState<Compte | null>(null);
+  const [deblocage, setDeblocage] = useState<Compte | null>(null);
 
   const { data: comptes, isPending, isError, error } = useQuery({
     queryKey: ['parametres', 'comptes'],
@@ -75,6 +76,20 @@ export default function SectionComptes() {
       setActivation(null);
     },
   });
+
+  const debloquer = useMutation({
+    mutationFn: (c: Compte) => api.post<Compte>(`/parametres/comptes/${c.id}/deblocage`),
+    onSuccess: (c) => {
+      client.invalidateQueries({ queryKey: ['parametres', 'comptes'] });
+      notifier('succes', `Compte ${c.identifiant} débloqué : la personne peut se reconnecter.`);
+      setDeblocage(null);
+    },
+    onError: (e: Error) => {
+      notifier('erreur', e.message);
+      setDeblocage(null);
+    },
+  });
+  const estBloque = (c: Compte) => Boolean(c.bloqueJusqua && new Date(c.bloqueJusqua) > new Date());
 
   const libellePermission = (code: string) => droits?.permissions.find((p) => p.code === code)?.libelle ?? code;
 
@@ -120,7 +135,11 @@ export default function SectionComptes() {
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {!c.actif && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">Désactivé</span>}
                   {c.doitChangerMotDePasse && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Mot de passe provisoire</span>}
-                  {c.bloqueJusqua && new Date(c.bloqueJusqua) > new Date() && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700">Bloqué (échecs)</span>}
+                  {estBloque(c) && (
+                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700">
+                      Bloqué (échecs) jusqu’à {new Date(c.bloqueJusqua!).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  )}
                   {c.permissionsSupplementaires.map((p) => (
                     <span key={p} title={libellePermission(p)} className="rounded-full border border-cdc-100 bg-cdc-50 px-2 py-0.5 text-[11px] font-medium text-cdc-700">+ {libellePermission(p)}</span>
                   ))}
@@ -133,6 +152,11 @@ export default function SectionComptes() {
                     <>
                       <button type="button" onClick={() => setEdition(c)} className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"><Pencil className="h-3.5 w-3.5" /> Modifier</button>
                       <button type="button" onClick={() => setReinitialiser(c)} className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"><KeyRound className="h-3.5 w-3.5" /> Réinitialiser le mot de passe</button>
+                      {estBloque(c) && (
+                        <button type="button" onClick={() => setDeblocage(c)} className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-cdc-700 hover:bg-cdc-50">
+                          <LockOpen className="h-3.5 w-3.5" /> Débloquer
+                        </button>
+                      )}
                       <button type="button" onClick={() => setActivation(c)}
                         className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs ${c.actif ? 'text-red-600 hover:bg-red-50' : 'text-cdc-700 hover:bg-cdc-50'}`}>
                         <Power className="h-3.5 w-3.5" /> {c.actif ? 'Désactiver' : 'Réactiver'}
@@ -163,6 +187,15 @@ export default function SectionComptes() {
         libelleConfirmer={activation?.actif ? 'Désactiver' : 'Réactiver'}
         onConfirmer={() => (activation ? basculer.mutateAsync(activation).then(() => undefined, () => undefined) : undefined)}
         onAnnuler={() => setActivation(null)}
+      />
+
+      <BoiteConfirmation
+        ouvert={deblocage !== null}
+        titre="Débloquer ce compte ?"
+        message={deblocage && <><strong>{deblocage.nomComplet}</strong> ({deblocage.identifiant}) pourra se reconnecter tout de suite avec son mot de passe actuel. Le déblocage est inscrit au journal.</>}
+        libelleConfirmer="Débloquer"
+        onConfirmer={() => (deblocage ? debloquer.mutateAsync(deblocage).then(() => undefined, () => undefined) : undefined)}
+        onAnnuler={() => setDeblocage(null)}
       />
     </section>
   );

@@ -71,6 +71,14 @@ export class ParametresController {
     return this.comptes.reinitialiser(u, id, dto.motDePasse, req);
   }
 
+  /** Déblocage immédiat d'un compte bloqué après des échecs de connexion */
+  @Post('comptes/:id/deblocage')
+  @HttpCode(200)
+  @Permission('utilisateurs.gerer')
+  debloquer(@Utilisateur() u: UtilisateurConnecte, @Param('id', ParseIntPipe) id: number, @Req() req: Request) {
+    return this.comptes.debloquer(u, id, req);
+  }
+
   @Post('comptes/:id/activation')
   @HttpCode(200)
   @Permission('utilisateurs.gerer')

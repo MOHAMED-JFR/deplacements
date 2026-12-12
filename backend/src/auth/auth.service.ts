@@ -6,14 +6,14 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { verifierPolitique } from './politique-mot-de-passe.js';
 import type { UtilisateurConnecte } from './utilisateur-connecte.js';
 
-const MAX_TENTATIVES = 5;
-const DUREE_BLOCAGE_MS = 15 * 60 * 1000;
-const MESSAGE_ECHEC = 'Identifiant ou mot de passe incorrect.';
+import { apresEchec, EchecsInconnus, messageBlocage, messageEchec } from './blocage.js';
 
 @Injectable()
 export class AuthService {
   /** Hash factice : vérifié quand l'identifiant n'existe pas, pour ne pas révéler son existence par le temps de réponse. */
   private hashFactice?: Promise<string>;
+  /** Échecs sur des identifiants inconnus (mêmes règles de blocage que les comptes) */
+  private readonly inconnus = new EchecsInconnus();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -24,41 +24,47 @@ export class AuthService {
     return argon2.hash(motDePasse, { type: argon2.argon2id });
   }
 
+  /**
+   * Vérifie l'identifiant et le mot de passe. Un identifiant inconnu suit exactement les mêmes règles
+   * (avertissements, blocage, messages) qu'un compte existant : la réponse ne dit pas si le compte existe.
+   */
   async verifierIdentifiants(identifiant: string, motDePasse: string, req: Request): Promise<{ id: number; versionSession: number }> {
     const u = await this.prisma.utilisateur.findUnique({ where: { identifiant } });
 
     if (!u) {
+      const bloque = this.inconnus.bloque(identifiant);
+      if (bloque) {
+        await this.audit.journaliser({ action: 'connexion.bloquee', details: { identifiant }, req });
+        throw new UnauthorizedException(messageBlocage(bloque));
+      }
       this.hashFactice ??= AuthService.hacher('mot-de-passe-factice');
       await argon2.verify(await this.hashFactice, motDePasse);
-      await this.audit.journaliser({ action: 'connexion.echec', details: { identifiant }, req });
-      throw new UnauthorizedException(MESSAGE_ECHEC);
+      const r = this.inconnus.echec(identifiant);
+      await this.audit.journaliser({ action: 'connexion.echec', details: { identifiant, tentatives: r.tentatives }, req });
+      throw new UnauthorizedException(r.bloqueJusqua ? messageBlocage(r.bloqueJusqua) : messageEchec(r.tentatives));
     }
 
     if (u.bloqueJusqua && u.bloqueJusqua > new Date()) {
       await this.audit.journaliser({ action: 'connexion.bloquee', utilisateurId: u.id, req });
-      throw new UnauthorizedException(
-        'Compte temporairement bloqué après plusieurs échecs. Réessayez dans 15 minutes.',
-      );
+      throw new UnauthorizedException(messageBlocage(u.bloqueJusqua));
     }
 
     const valide = await argon2.verify(u.motDePasse, motDePasse);
 
     if (!valide || !u.actif) {
-      const tentatives = u.tentativesEchouees + 1;
+      // Un blocage terminé repart de zéro (le compteur a été remis à 0 au moment du blocage)
+      const r = apresEchec(u.tentativesEchouees);
       await this.prisma.utilisateur.update({
         where: { id: u.id },
-        data: {
-          tentativesEchouees: tentatives >= MAX_TENTATIVES ? 0 : tentatives,
-          bloqueJusqua: tentatives >= MAX_TENTATIVES ? new Date(Date.now() + DUREE_BLOCAGE_MS) : null,
-        },
+        data: { tentativesEchouees: r.bloqueJusqua ? 0 : r.tentatives, bloqueJusqua: r.bloqueJusqua },
       });
       await this.audit.journaliser({
         action: 'connexion.echec',
         utilisateurId: u.id,
-        details: { tentatives, compteInactif: !u.actif },
+        details: { tentatives: r.tentatives, compteInactif: !u.actif },
         req,
       });
-      throw new UnauthorizedException(MESSAGE_ECHEC);
+      throw new UnauthorizedException(r.bloqueJusqua ? messageBlocage(r.bloqueJusqua) : messageEchec(r.tentatives));
     }
 
     await this.prisma.utilisateur.update({

@@ -119,6 +119,36 @@ describe('Sécurité générale', () => {
     expect(a.body.message).toBe(b.body.message);
   });
 
+  it('blocage : mêmes avertissements et même blocage pour un compte existant ou inconnu, puis déblocage par l’administrateur', async () => {
+    const existant = `resp.a.${RUN}`;
+    const compte = await prisma.utilisateur.update({ where: { identifiant: existant }, data: { tentativesEchouees: 0, bloqueJusqua: null } });
+    const essai = async (identifiant: string, motDePasse = 'mauvais-mot') =>
+      (await request(app.getHttpServer()).post('/api/auth/connexion').set(H).send({ identifiant, motDePasse }).expect(401)).body.message as string;
+
+    const messagesInconnu: string[] = [];
+    const messagesExistant: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      messagesInconnu.push(await essai(`personne.${RUN}`));
+      messagesExistant.push(await essai(existant));
+    }
+    expect(messagesExistant).toEqual(messagesInconnu);
+    expect(messagesInconnu[1]).toBe('Identifiant ou mot de passe incorrect.');
+    expect(messagesInconnu[2]).toContain('encore 2 essais');
+    expect(messagesInconnu[3]).toContain('encore 1 essai');
+    expect(messagesInconnu[4]).toContain('connexion bloquée pendant encore 15 minutes');
+
+    // Bloqué : même le bon mot de passe est refusé, avec le même message que pour l'identifiant inconnu
+    expect(await essai(existant, MDP)).toBe(await essai(`personne.${RUN}`));
+
+    // Déblocage : réservé à l'administrateur, inscrit au journal ; la personne se reconnecte aussitôt
+    await sessions.respAdmin.post(`/api/parametres/comptes/${compte.id}/deblocage`).set(H).expect(403);
+    const r = await sessions.admin.post(`/api/parametres/comptes/${compte.id}/deblocage`).set(H).expect(200);
+    expect(r.body.bloqueJusqua).toBeNull();
+    await connecter(existant);
+    const trace = await prisma.journalAudit.findFirst({ where: { action: 'compte.debloquer', entiteId: compte.id } });
+    expect(trace).not.toBeNull();
+  });
+
   it('cache la technologie du serveur', async () => {
     const r = await request(app.getHttpServer()).get('/api/sante').expect(200);
     expect(r.headers['x-powered-by']).toBeUndefined();
