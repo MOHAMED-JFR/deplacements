@@ -68,6 +68,17 @@ export class CompteDto {
   @IsInt()
   juridictionId?: number | null;
 
+  /**
+   * Rôle "responsable" : noms des chambres / sections / groupes auxquels il est limité, dans chaque juridiction
+   * de son périmètre (« Première Chambre » = la Première Chambre de chaque juridiction). Vide ou absent = pas de limite.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @Length(1, 160, { each: true })
+  servicesNoms?: string[];
+
   /** Agent lié au compte (facultatif) */
   @IsOptional()
   @IsInt()

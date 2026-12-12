@@ -34,7 +34,7 @@ export class ReferentielsController {
         select: { id: true, code: true, nom: true, ville: true, type: true },
       }),
       this.prisma.service.findMany({
-        where: { actif: true, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}) },
+        where: { actif: true, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}), ...(u.servicesNoms ? { nom: { in: u.servicesNoms } } : {}) },
         orderBy: { nom: 'asc' },
         select: { id: true, juridictionId: true, nom: true },
       }),

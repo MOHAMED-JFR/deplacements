@@ -19,3 +19,6 @@ Thumbs.db
 .claude/
 .vscode/
 .idea/
+
+# Présentations et documents produits localement (jamais sur GitHub)
+docs/*.pptx

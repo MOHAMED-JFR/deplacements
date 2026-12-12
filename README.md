@@ -61,7 +61,7 @@ Fichiers dans `frontend/public/`, tirés du logo publié sur courdescomptes.ma (
 
 - Toutes les routes du serveur exigent une connexion, sauf celles marquées `@Public()`.
 - Une action protégée se déclare avec `@Permission('ordres.viser')`.
-- Le rôle `responsable` ne voit que sa juridiction.
+- Le rôle `responsable` peut être limité à une juridiction (« Aucune » = toutes) et à des chambres / sections / groupes désignés par leur nom : « Première Chambre » couvre la Première Chambre de chaque juridiction de son périmètre (aucune cochée = pas de limite). Règles dans `backend/src/commun/perimetre.ts` ; un ordre garde la chambre de l'agent au moment de la mission.
 - Cycle d'un ordre : brouillon → enregistré (verrouillé, numéroté) → visé → réglé (par le régisseur).
 - Pour corriger un ordre enregistré : suppression avec motif, puis nouvel ordre. Un ordre réglé ne se supprime pas.
 - Deux numéros : affichage `42/2026-CRC-CASA` (repart à 1 par juridiction et par année) et traçabilité `OM-2026-000123` (unique).

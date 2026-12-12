@@ -22,6 +22,8 @@ interface Compte {
   bloqueJusqua: string | null;
   role: { code: Role; libelle: string };
   juridiction: { id: number; code: string; nom: string } | null;
+  /** Noms des chambres / sections autorisées (responsable) ; vide = pas de limite par chambre */
+  servicesNoms: string[];
   fonctionnaire: { id: number; nom: string; prenom: string; ppr: string } | null;
   permissionsSupplementaires: string[];
 }
@@ -44,6 +46,21 @@ function genererProvisoire() {
   const car = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const bloc = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (o) => car[o % car.length]).join('');
   return `Cdc-${bloc()}-${bloc()}-${new Date().getFullYear()}`;
+}
+
+/** « CRC de Casablanca-Settat — Première Chambre », « Toutes les juridictions — Première Chambre »… */
+function libellePerimetre(c: Compte) {
+  if (c.role.code !== 'responsable') return 'Toutes les juridictions';
+  const ou = c.juridiction?.nom ?? 'Toutes les juridictions';
+  if (!c.servicesNoms.length) return c.juridiction ? `${ou} — toute la juridiction` : ou;
+  return `${ou} — ${c.servicesNoms.join(', ')}`;
+}
+
+/** Noms de chambres / sections sans doublon (majuscules et accents ignorés), triés */
+function nomsUniques(noms: string[]) {
+  const vus: string[] = [];
+  for (const n of noms) if (!vus.some((v) => v.localeCompare(n, 'fr', { sensitivity: 'base' }) === 0)) vus.push(n);
+  return vus.sort((a, b) => a.localeCompare(b, 'fr'));
 }
 
 export default function SectionComptes() {
@@ -127,7 +144,7 @@ export default function SectionComptes() {
                 </div>
 
                 <dl className="mt-3 space-y-1 text-xs text-slate-600">
-                  <div><dt className="inline text-slate-400">Périmètre : </dt><dd className="inline">{c.role.code === 'responsable' ? c.juridiction?.nom : 'Toutes les juridictions'}</dd></div>
+                  <div><dt className="inline text-slate-400">Périmètre : </dt><dd className="inline">{libellePerimetre(c)}</dd></div>
                   {c.fonctionnaire && <div><dt className="inline text-slate-400">Agent lié : </dt><dd className="inline">{c.fonctionnaire.nom} {c.fonctionnaire.prenom} (PPR {c.fonctionnaire.ppr})</dd></div>}
                   <div><dt className="inline text-slate-400">Dernière connexion : </dt><dd className="inline">{c.derniereConnexionLe ? horodatageFr(c.derniereConnexionLe) : 'jamais'}</dd></div>
                 </dl>
@@ -209,6 +226,12 @@ function FenetreCompte({ compte, droits, onFermer }: { compte: Compte | null; dr
   const [nomComplet, setNomComplet] = useState(compte?.nomComplet ?? '');
   const [role, setRole] = useState<'responsable_admin' | 'responsable'>(compte?.role.code === 'responsable' ? 'responsable' : 'responsable_admin');
   const [juridictionId, setJuridictionId] = useState(compte?.juridiction ? String(compte.juridiction.id) : '');
+  const [servicesNoms, setServicesNoms] = useState<string[]>(compte?.servicesNoms ?? []);
+  // Noms proposés : ceux de la juridiction choisie, ou de toutes les juridictions
+  const nomsProposes = nomsUniques(
+    (referentiels?.services ?? []).filter((s) => !juridictionId || String(s.juridictionId) === juridictionId).map((s) => s.nom),
+  );
+  const coche = (nom: string) => servicesNoms.some((n) => n.localeCompare(nom, 'fr', { sensitivity: 'base' }) === 0);
   const [agent, setAgent] = useState<AgentChoisi | null>(
     compte?.fonctionnaire
       ? { id: compte.fonctionnaire.id, nom: compte.fonctionnaire.nom, prenom: compte.fonctionnaire.prenom, ppr: compte.fonctionnaire.ppr, gradeId: 0, gradeLibelle: '', residence: null, juridictionCode: '' }
@@ -227,6 +250,7 @@ function FenetreCompte({ compte, droits, onFermer }: { compte: Compte | null; dr
         nomComplet,
         role,
         juridictionId: juridictionId ? Number(juridictionId) : null,
+        servicesNoms: role === 'responsable' ? servicesNoms : [],
         fonctionnaireId: agent?.id ?? null,
         permissionsSupplementaires: extras.filter((p) => !parDefaut.includes(p)),
       };
@@ -248,7 +272,6 @@ function FenetreCompte({ compte, droits, onFermer }: { compte: Compte | null; dr
   function soumettre(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setErreur(null);
-    if (role === 'responsable' && !juridictionId) return setErreur('Choisissez la juridiction du responsable.');
     if (!compte && !reglesMotDePasse(motDePasse, identifiant).every((r) => r.ok)) return setErreur('Le mot de passe provisoire ne respecte pas les règles.');
     setConfirmer(true);
   }
@@ -277,16 +300,46 @@ function FenetreCompte({ compte, droits, onFermer }: { compte: Compte | null; dr
             </select>
           </label>
           <label className="block text-sm">
-            <span className="mb-1 block text-xs font-medium text-slate-600">Juridiction {role === 'responsable' && <span className="text-red-600">*</span>}</span>
-            <select className={champ} value={juridictionId} onChange={(e) => setJuridictionId(e.target.value)} required={role === 'responsable'}>
-              <option value="">{role === 'responsable' ? '— Choisir —' : 'Aucune (accès à toutes)'}</option>
+            <span className="mb-1 block text-xs font-medium text-slate-600">Juridiction</span>
+            <select className={champ} value={juridictionId} onChange={(e) => { setJuridictionId(e.target.value); setServicesNoms([]); }}>
+              <option value="">Aucune (accès à toutes)</option>
               {referentiels?.juridictions.map((j) => <option key={j.id} value={j.id}>{j.nom}</option>)}
             </select>
             <span className="mt-1 block text-xs text-slate-500">
-              {role === 'responsable' ? 'Ce compte ne verra que cette juridiction.' : 'Le responsable administratif voit toutes les juridictions.'}
+              {role === 'responsable'
+                ? juridictionId ? 'Ce compte ne verra que cette juridiction.' : 'Ce compte verra toutes les juridictions (en lecture, selon ses droits).'
+                : 'Le responsable administratif voit toutes les juridictions.'}
             </span>
           </label>
         </div>
+
+        {role === 'responsable' && (
+          <fieldset className="rounded-xl border border-slate-200 p-3">
+            <legend className="px-1 text-xs font-semibold text-slate-700">Chambres / sections / groupes (facultatif)</legend>
+            {nomsProposes.length === 0 ? (
+              <p className="text-sm text-slate-500">Aucune chambre ou section enregistrée{juridictionId ? ' dans cette juridiction' : ''} : elles sont créées avec les fiches des agents.</p>
+            ) : (
+              <>
+                <ul className="grid gap-1.5 sm:grid-cols-2">
+                  {nomsProposes.map((nom) => (
+                    <li key={nom}>
+                      <label className="flex items-start gap-2 text-sm text-slate-800">
+                        <input type="checkbox" className="mt-0.5 accent-cdc-700" checked={coche(nom)}
+                          onChange={(e) => setServicesNoms((x) => (e.target.checked ? [...x, nom] : x.filter((n) => n.localeCompare(nom, 'fr', { sensitivity: 'base' }) !== 0)))} />
+                        <span>{nom}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-slate-500">
+                  {servicesNoms.length === 0
+                    ? `Aucune case cochée : le compte voit ${juridictionId ? 'toute la juridiction' : 'toutes les chambres et sections'}.`
+                    : `Le compte ne verra que les agents, les ordres et la situation des chambres / sections cochées${juridictionId ? '' : ', dans toutes les juridictions'}.`}
+                </p>
+              </>
+            )}
+          </fieldset>
+        )}
 
         <div>
           <span className="mb-1 block text-xs font-medium text-slate-600">Agent lié au compte (facultatif)</span>
@@ -334,7 +387,7 @@ function FenetreCompte({ compte, droits, onFermer }: { compte: Compte | null; dr
       <BoiteConfirmation
         ouvert={confirmer}
         titre={compte ? 'Enregistrer les modifications ?' : 'Créer ce compte ?'}
-        message={<><strong>{nomComplet}</strong> ({identifiant}) — {role === 'responsable' ? 'Responsable régional' : 'Responsable administratif'}{extras.filter((p) => !parDefaut.includes(p)).length > 0 && `, avec ${extras.filter((p) => !parDefaut.includes(p)).length} droit(s) en plus`}.</>}
+        message={<><strong>{nomComplet}</strong> ({identifiant}) — {role === 'responsable' ? `Responsable régional${servicesNoms.length ? `, limité à : ${servicesNoms.join(', ')}` : ''}${juridictionId ? '' : ' (toutes les juridictions)'}` : 'Responsable administratif'}{extras.filter((p) => !parDefaut.includes(p)).length > 0 && `, avec ${extras.filter((p) => !parDefaut.includes(p)).length} droit(s) en plus`}.</>}
         libelleConfirmer={compte ? 'Enregistrer' : 'Créer'}
         onConfirmer={() => enregistrement.mutateAsync().then(() => undefined, () => undefined)}
         onAnnuler={() => setConfirmer(false)}

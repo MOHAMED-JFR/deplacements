@@ -6,6 +6,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { enCentimes, enDirhams } from '../indemnites/montants.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { Sens } from '../commun/tri.js';
+import { dansPerimetre, perimetreAgents, perimetreOrdres } from '../commun/perimetre.js';
 import type { FonctionnaireDto, ListeFonctionnairesDto, TRIS_FONCTIONNAIRES } from './fonctionnaire.dto.js';
 
 const SELECTION = {
@@ -34,9 +35,9 @@ export class FonctionnairesService {
     private readonly audit: AuditService,
   ) {}
 
-  /** Un "responsable" ne voit que sa juridiction ; les autres voient tout. */
+  /** Un "responsable" ne voit que sa juridiction, et éventuellement certaines chambres / sections ; les autres voient tout. */
   private perimetre(u: UtilisateurConnecte): Prisma.FonctionnaireWhereInput {
-    return { deletedAt: null, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}) };
+    return perimetreAgents(u);
   }
 
   async lister(u: UtilisateurConnecte, f: ListeFonctionnairesDto) {
@@ -90,7 +91,7 @@ export class FonctionnairesService {
   async missions(u: UtilisateurConnecte, id: number) {
     const agent = await this.trouver(u, id);
     const ordres = await this.prisma.ordreMission.findMany({
-      where: { fonctionnaireId: id, deletedAt: null, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}) },
+      where: { fonctionnaireId: id, ...perimetreOrdres(u) },
       select: {
         uid: true,
         numero: true,
@@ -166,7 +167,7 @@ export class FonctionnairesService {
     await this.verifierJuridiction(u, dto.juridictionId);
     await this.verifierDoublons(dto);
 
-    const data = await this.versDonnees(dto);
+    const data = await this.versDonnees(u, dto);
     const cree = await this.prisma.fonctionnaire.create({ data, select: SELECTION });
 
     await this.audit.journaliser({
@@ -190,7 +191,7 @@ export class FonctionnairesService {
     await this.verifierJuridiction(u, dto.juridictionId);
     await this.verifierDoublons(dto, id);
 
-    const data = await this.versDonnees(dto);
+    const data = await this.versDonnees(u, dto);
     const apres = await this.prisma.fonctionnaire.update({ where: { id }, data, select: SELECTION });
 
     // Journal : seulement les champs réellement modifiés (avant → après)
@@ -248,10 +249,17 @@ export class FonctionnairesService {
     throw new ConflictException(`Un agent existe déjà avec ${champ} : ${existant.nom} ${existant.prenom}${archive}.`);
   }
 
-  /** Convertit le formulaire en données ; crée la chambre/section si elle n'existe pas encore. */
-  private async versDonnees(dto: FonctionnaireDto) {
+  /**
+   * Convertit le formulaire en données ; crée la chambre/section si elle n'existe pas encore.
+   * Un compte limité à certaines chambres / sections ne peut placer un agent que dans l'une d'elles.
+   */
+  private async versDonnees(u: UtilisateurConnecte, dto: FonctionnaireDto) {
     const grade = await this.prisma.grade.findFirst({ where: { id: dto.gradeId, actif: true } });
     if (!grade) throw new NotFoundException('Grade introuvable.');
+
+    if (!dansPerimetre(u, dto.juridictionId, dto.service ?? null)) {
+      throw new ForbiddenException('Vous ne pouvez gérer que les agents de vos chambres / sections.');
+    }
 
     let serviceId: number | null = null;
     if (dto.service) {

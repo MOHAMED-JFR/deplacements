@@ -7,6 +7,7 @@ import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CompteDto, NouveauCompteDto } from './parametres.dto.js';
+import { memeNom } from '../commun/perimetre.js';
 
 /** Droits réservés à l'administrateur national : jamais accordés à un autre compte. */
 const RESERVES_ADMIN = ['baremes.modifier', 'utilisateurs.gerer', 'journal.voir'];
@@ -22,6 +23,7 @@ const SELECTION = {
   createdAt: true,
   role: { select: { code: true, libelle: true } },
   juridiction: { select: { id: true, code: true, nom: true } },
+  perimetreServices: { select: { nomService: true }, orderBy: { nomService: 'asc' } },
   fonctionnaire: { select: { id: true, nom: true, prenom: true, ppr: true } },
   permissions: { select: { permission: { select: { code: true } } } },
 } satisfies Prisma.UtilisateurSelect;
@@ -38,8 +40,9 @@ export class ComptesService {
       select: SELECTION,
       orderBy: [{ role: { id: 'asc' } }, { nomComplet: 'asc' }],
     });
-    return comptes.map(({ permissions, ...c }) => ({
+    return comptes.map(({ permissions, perimetreServices, ...c }) => ({
       ...c,
+      servicesNoms: perimetreServices.map((s) => s.nomService),
       permissionsSupplementaires: permissions.map((p) => p.permission.code).sort(),
     }));
   }
@@ -72,6 +75,7 @@ export class ComptesService {
         doitChangerMotDePasse: true,
         ...donnees.compte,
         permissions: { create: donnees.permissionIds.map((permissionId) => ({ permissionId })) },
+        perimetreServices: { create: donnees.servicesNoms.map((nomService) => ({ nomService })) },
       },
     });
 
@@ -80,7 +84,7 @@ export class ComptesService {
       utilisateurId: admin.id,
       entite: 'utilisateur',
       entiteId: cree.id,
-      details: { identifiant: cree.identifiant, role: dto.role, juridictionId: donnees.compte.juridictionId, permissionsSupplementaires: dto.permissionsSupplementaires },
+      details: { identifiant: cree.identifiant, role: dto.role, juridictionId: donnees.compte.juridictionId, servicesNoms: donnees.servicesNoms, permissionsSupplementaires: dto.permissionsSupplementaires },
       req,
     });
     return this.trouver(cree.id);
@@ -94,6 +98,8 @@ export class ComptesService {
       this.prisma.utilisateur.update({ where: { id }, data: donnees.compte }),
       this.prisma.utilisateurPermission.deleteMany({ where: { utilisateurId: id } }),
       this.prisma.utilisateurPermission.createMany({ data: donnees.permissionIds.map((permissionId) => ({ utilisateurId: id, permissionId })) }),
+      this.prisma.utilisateurPerimetreService.deleteMany({ where: { utilisateurId: id } }),
+      this.prisma.utilisateurPerimetreService.createMany({ data: donnees.servicesNoms.map((nomService) => ({ utilisateurId: id, nomService })) }),
     ]);
 
     await this.audit.journaliser({
@@ -103,8 +109,8 @@ export class ComptesService {
       entiteId: id,
       details: {
         identifiant: avant.identifiant,
-        avant: { role: avant.role.code, juridictionId: avant.juridictionId, permissions: avant.permissions.map((p) => p.permission.code) },
-        apres: { role: dto.role, juridictionId: donnees.compte.juridictionId, permissions: dto.permissionsSupplementaires },
+        avant: { role: avant.role.code, juridictionId: avant.juridictionId, servicesNoms: avant.perimetreServices.map((s) => s.nomService), permissions: avant.permissions.map((p) => p.permission.code) },
+        apres: { role: dto.role, juridictionId: donnees.compte.juridictionId, servicesNoms: donnees.servicesNoms, permissions: dto.permissionsSupplementaires },
       },
       req,
     });
@@ -174,7 +180,7 @@ export class ComptesService {
   private async cible(admin: UtilisateurConnecte, id: number) {
     const c = await this.prisma.utilisateur.findUnique({
       where: { id },
-      include: { role: true, permissions: { include: { permission: true } } },
+      include: { role: true, permissions: { include: { permission: true } }, perimetreServices: true },
     });
     if (!c) throw new NotFoundException('Compte introuvable.');
     if (c.role.code === 'admin' || c.id === admin.id) {
@@ -186,9 +192,6 @@ export class ComptesService {
   private async verifier(dto: CompteDto, idCompte?: number) {
     const role = await this.prisma.role.findUniqueOrThrow({ where: { code: dto.role } });
 
-    if (dto.role === 'responsable' && !dto.juridictionId) {
-      throw new BadRequestException('Un compte « responsable » doit être rattaché à une juridiction.');
-    }
     if (dto.juridictionId && !(await this.prisma.juridiction.findFirst({ where: { id: dto.juridictionId, actif: true } }))) {
       throw new NotFoundException('Juridiction introuvable.');
     }
@@ -197,6 +200,21 @@ export class ComptesService {
       if (deja) throw new ConflictException(`Cet agent est déjà lié au compte « ${deja.identifiant} ».`);
       if (!(await this.prisma.fonctionnaire.findFirst({ where: { id: dto.fonctionnaireId, deletedAt: null } }))) {
         throw new NotFoundException('Agent introuvable.');
+      }
+    }
+
+    // Chambres / sections, par leur nom : seulement pour un "responsable" ; chaque nom doit exister
+    // dans sa juridiction (ou dans au moins une juridiction s'il n'est rattaché à aucune)
+    const servicesNoms: string[] = [];
+    if (dto.role === 'responsable') {
+      for (const nom of dto.servicesNoms ?? []) {
+        const n = nom.trim();
+        if (!n || servicesNoms.some((x) => memeNom(x, n))) continue;
+        const existe = await this.prisma.service.findFirst({ where: { nom: n, actif: true, ...(dto.juridictionId ? { juridictionId: dto.juridictionId } : {}) } });
+        if (!existe) {
+          throw new BadRequestException(`Chambre / section inconnue${dto.juridictionId ? ' dans cette juridiction' : ''} : « ${n} ».`);
+        }
+        servicesNoms.push(existe.nom);
       }
     }
 
@@ -214,6 +232,7 @@ export class ComptesService {
         fonctionnaireId: dto.fonctionnaireId ?? null,
       },
       permissionIds: permissions.map((p) => p.id),
+      servicesNoms,
     };
   }
 }

@@ -87,6 +87,7 @@ export class AuthService {
       include: {
         role: { include: { permissions: { include: { permission: true } } } },
         permissions: { include: { permission: true } },
+        perimetreServices: { select: { nomService: true } },
       },
     });
 
@@ -109,8 +110,10 @@ export class AuthService {
         identifiant: u.identifiant,
         nomComplet: u.nomComplet,
         role: u.role.code,
-        // Seul le rôle "responsable" est limité à sa juridiction
+        // Seul le rôle "responsable" peut être limité à une juridiction (aucune = toutes)
         juridictionId: u.role.code === 'responsable' ? u.juridictionId : null,
+        // … et, si l'administrateur l'a précisé, aux chambres / sections portant ces noms
+        servicesNoms: u.role.code === 'responsable' && u.perimetreServices.length ? u.perimetreServices.map((s) => s.nomService).sort() : null,
         permissions: permissions.sort(),
         doitChangerMotDePasse: u.doitChangerMotDePasse,
       },

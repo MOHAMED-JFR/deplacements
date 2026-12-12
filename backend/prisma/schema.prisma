@@ -113,6 +113,18 @@ model UtilisateurPermission {
   @@map("utilisateur_permission")
 }
 
+/// Périmètre d'un compte "responsable" limité à certaines chambres / sections / groupes, désignés par leur nom :
+/// « Première Chambre » couvre la Première Chambre de chaque juridiction du périmètre (toutes si aucune juridiction).
+/// Aucune ligne = pas de limite par chambre / section.
+model UtilisateurPerimetreService {
+  utilisateurId Int         @map("utilisateur_id")
+  nomService    String      @map("nom_service") @db.VarChar(160)
+  utilisateur   Utilisateur @relation(fields: [utilisateurId], references: [id], onDelete: Cascade)
+
+  @@id([utilisateurId, nomService])
+  @@map("utilisateur_perimetre_service")
+}
+
 // ───────────────────── Organisation ─────────────────────
 
 /// Siège de la Cour des comptes + Cours régionales des comptes (CRC)
@@ -142,6 +154,7 @@ model Service {
   actif          Boolean         @default(true)
   juridiction    Juridiction     @relation(fields: [juridictionId], references: [id])
   fonctionnaires Fonctionnaire[]
+  ordres         OrdreMission[]
 
   @@unique([juridictionId, nom])
   @@map("services")
@@ -214,7 +227,7 @@ model Utilisateur {
   nomComplet          String                  @map("nom_complet") @db.VarChar(160)
   motDePasse          String                  @map("mot_de_passe") @db.VarChar(255) // argon2id
   roleId              Int                     @map("role_id")
-  /// Obligatoire pour le rôle "responsable" : limite l'accès à cette juridiction
+  /// Rôle "responsable" : limite l'accès à cette juridiction (vide = toutes les juridictions)
   juridictionId       Int?                    @map("juridiction_id")
   fonctionnaireId     Int?                    @unique @map("fonctionnaire_id")
   actif               Boolean                 @default(true)
@@ -229,6 +242,8 @@ model Utilisateur {
   juridiction         Juridiction?            @relation(fields: [juridictionId], references: [id])
   fonctionnaire       Fonctionnaire?          @relation(fields: [fonctionnaireId], references: [id], onDelete: SetNull)
   permissions         UtilisateurPermission[]
+  /// Noms des chambres / sections autorisées (rôle "responsable" ; vide = pas de limite par chambre)
+  perimetreServices   UtilisateurPerimetreService[]
   journal             JournalAudit[]
   ordresCrees         OrdreMission[]          @relation("OrdreCreePar")
   ordresEnregistres   OrdreMission[]          @relation("OrdreEnregistrePar")
@@ -276,6 +291,8 @@ model OrdreMission {
   fonctionnaireId    Int            @map("fonctionnaire_id")
   /// Grade au moment de la mission (copie)
   gradeId            Int            @map("grade_id")
+  /// Chambre / section de l'agent au moment de la mission (copie)
+  serviceId          Int?           @map("service_id")
   dateOrdre          DateTime       @map("date_ordre") @db.Date
   zone               Zone
   /// Pays de destination (mission à l'étranger), saisi librement
@@ -302,6 +319,7 @@ model OrdreMission {
   juridiction        Juridiction    @relation(fields: [juridictionId], references: [id])
   fonctionnaire      Fonctionnaire  @relation(fields: [fonctionnaireId], references: [id])
   grade              Grade          @relation(fields: [gradeId], references: [id])
+  service            Service?       @relation(fields: [serviceId], references: [id], onDelete: SetNull)
   creePar            Utilisateur    @relation("OrdreCreePar", fields: [creeParId], references: [id])
   enregistrePar      Utilisateur?   @relation("OrdreEnregistrePar", fields: [enregistreParId], references: [id])
   visePar            Utilisateur?   @relation("OrdreVisePar", fields: [viseParId], references: [id])

@@ -344,6 +344,72 @@ describe('Périmètre du rôle "responsable"', () => {
   });
 });
 
+describe('Périmètre par chambre / section', () => {
+  it('« Première Chambre » donne accès à la Première Chambre de chaque juridiction, même sans juridiction', async () => {
+    // Même nom de chambre dans deux juridictions, et une autre chambre dans A (ordres de 2025 : les totaux 2026 restent intacts)
+    const nom = `Première Chambre ${RUN}`;
+    const ch1A = await prisma.service.create({ data: { juridictionId: ids.a, nom } });
+    const ch2A = await prisma.service.create({ data: { juridictionId: ids.a, nom: `Deuxième Chambre ${RUN}` } });
+    const ch1B = await prisma.service.create({ data: { juridictionId: ids.b, nom } });
+    await prisma.fonctionnaire.update({ where: { id: ids.agentA }, data: { serviceId: ch1A.id } });
+    await prisma.fonctionnaire.update({ where: { id: ids.autreA }, data: { serviceId: ch2A.id } });
+    await prisma.fonctionnaire.update({ where: { id: ids.agentB }, data: { serviceId: ch1B.id } });
+    const enregistrer = async (agent: number, jour: string) => (await sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H)
+      .send({ ...ordre(agent, [{ departLe: `2025-08-${jour}T05:00`, retourLe: `2025-08-${jour}T21:00` }]), dateOrdre: '2025-08-10' }).expect(201)).body;
+    const o1 = await enregistrer(ids.agentA, '17');
+    const o2 = await enregistrer(ids.autreA, '18');
+    const o3 = await enregistrer(ids.agentB, '19');
+
+    // Compte sans juridiction (« Aucune ») limité à la Première Chambre ; le nom est reconnu sans tenir compte des majuscules
+    const compte = {
+      nomComplet: 'Resp Premières Chambres', role: 'responsable', juridictionId: null, permissionsSupplementaires: [],
+      identifiant: `resp.ch1.${RUN}`.toLowerCase(), motDePasse: 'Provisoire-Ch1-2026',
+    };
+    await sessions.admin.post('/api/parametres/comptes').set(H).send({ ...compte, servicesNoms: [`Chambre inconnue ${RUN}`] }).expect(400);
+    const cree = (await sessions.admin.post('/api/parametres/comptes').set(H).send({ ...compte, servicesNoms: [nom.toLowerCase()] }).expect(201)).body;
+    expect(cree.juridiction).toBeNull();
+    expect(cree.servicesNoms).toEqual([nom]);
+    await prisma.utilisateur.update({
+      where: { id: cree.id },
+      data: { doitChangerMotDePasse: false, motDePasse: await argon2.hash(MDP, { type: argon2.argon2id }) },
+    });
+    const s = await connecter(compte.identifiant);
+    // Agents de ce lancement que le compte peut ouvrir (chaque lancement en ajoute : on interroge chaque fiche)
+    const agentsVus = async () => {
+      const vus: number[] = [];
+      for (const id of [ids.agentA, ids.autreA, ids.agentB]) if ((await s.get(`/api/fonctionnaires/${id}`)).status === 200) vus.push(id);
+      return vus.sort();
+    };
+
+    // Les Premières Chambres de A et de B, mais pas la Deuxième Chambre de A
+    expect(await agentsVus()).toEqual([ids.agentA, ids.agentB].sort());
+    await s.get(`/api/fonctionnaires/${ids.autreA}`).expect(404);
+    await s.get(`/api/fonctionnaires/${ids.autreA}/missions`).expect(404);
+    await s.get(`/api/ordres-mission/${o1.uid}`).expect(200);
+    await s.get(`/api/ordres-mission/${o3.uid}`).expect(200);
+    await s.get(`/api/ordres-mission/${o2.uid}`).expect(404);
+    await s.get(`/api/pdf/ordres/${o2.uid}/ordre-mission`).expect(404);
+    const situation = (await s.get('/api/situation?annee=2025&taille=500').expect(200)).body;
+    const uids = situation.registre.elements.map((l: { uid: string }) => l.uid);
+    expect(uids).toEqual(expect.arrayContaining([o1.uid, o3.uid]));
+    expect(uids).not.toContain(o2.uid);
+    const ref = (await s.get('/api/referentiels').expect(200)).body;
+    expect(ref.services.map((x: { id: number }) => x.id).sort()).toEqual([ch1A.id, ch1B.id].sort());
+
+    // Rattaché à la juridiction A : seulement la Première Chambre de A
+    const maj = (corps: object) => sessions.admin.put(`/api/parametres/comptes/${cree.id}`).set(H)
+      .send({ nomComplet: compte.nomComplet, role: 'responsable', permissionsSupplementaires: [], ...corps }).expect(200);
+    await maj({ juridictionId: ids.a, servicesNoms: [nom] });
+    expect(await agentsVus()).toEqual([ids.agentA]);
+    await s.get(`/api/ordres-mission/${o3.uid}`).expect(404);
+
+    // « Aucune » juridiction et aucune chambre : tout est visible (en lecture)
+    await maj({ juridictionId: null, servicesNoms: [] });
+    expect(await agentsVus()).toEqual([ids.agentA, ids.autreA, ids.agentB].sort());
+    await s.get(`/api/ordres-mission/${o2.uid}`).expect(200);
+  });
+});
+
 describe('Historique des missions d’un agent', () => {
   it('liste les ordres de l’agent et les cumule par année (brouillons hors cumul)', async () => {
     const r = await sessions.respAdmin.get(`/api/fonctionnaires/${ids.agentA}/missions`).expect(200);
@@ -506,14 +572,12 @@ describe('Paramètres : comptes utilisateurs et mots de passe', () => {
     await sessions.respAdmin.get('/api/parametres/comptes').expect(403);
   });
 
-  it('refuse un mot de passe faible, un droit réservé, un rôle interdit, un responsable sans juridiction', async () => {
+  it('refuse un mot de passe faible, un droit réservé, un rôle interdit', async () => {
     const base = { identifiant, nomComplet: 'Régisseur test', role: 'responsable_admin', permissionsSupplementaires: ['ordres.regler'] };
     const faible = await sessions.admin.post('/api/parametres/comptes').set(H).send({ ...base, motDePasse: 'court1' }).expect(400);
     expect(faible.body.message).toContain('12 caractères');
     await sessions.admin.post('/api/parametres/comptes').set(H)
       .send({ ...base, motDePasse: PROVISOIRE, permissionsSupplementaires: ['utilisateurs.gerer'] }).expect(403);
-    await sessions.admin.post('/api/parametres/comptes').set(H)
-      .send({ ...base, motDePasse: PROVISOIRE, role: 'responsable' }).expect(400);
     await sessions.admin.post('/api/parametres/comptes').set(H)
       .send({ ...base, motDePasse: PROVISOIRE, role: 'admin' }).expect(400);
   });

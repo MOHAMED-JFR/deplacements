@@ -14,6 +14,7 @@ import { ErreurCalcul } from '../indemnites/calculateur-taux.js';
 import { montantEnLettres } from '../indemnites/montant-en-lettres.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { Sens } from '../commun/tri.js';
+import { perimetreAgents, perimetreOrdres } from '../commun/perimetre.js';
 import type { EtapeCalculDto, ListeOrdresDto, OrdreDto, SimulationDto, TRIS_ORDRES } from './ordre.dto.js';
 
 type Tx = Prisma.TransactionClient;
@@ -48,7 +49,7 @@ export class OrdresService {
   // ───────────── Lecture ─────────────
 
   private perimetre(u: UtilisateurConnecte): Prisma.OrdreMissionWhereInput {
-    return { deletedAt: null, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}) };
+    return perimetreOrdres(u);
   }
 
   async lister(u: UtilisateurConnecte, f: ListeOrdresDto) {
@@ -142,7 +143,7 @@ export class OrdresService {
   /** Agent + barème en vigueur à la date du premier départ. */
   private async contexte(u: UtilisateurConnecte, fonctionnaireId: number, zone: OrdreDto['zone'], etapes: EtapeCalculDto[]) {
     const agent = await this.prisma.fonctionnaire.findFirst({
-      where: { id: fonctionnaireId, deletedAt: null, ...(u.juridictionId ? { juridictionId: u.juridictionId } : {}) },
+      where: { id: fonctionnaireId, ...perimetreAgents(u) },
       include: { grade: true },
     });
     if (!agent) throw new NotFoundException('Fonctionnaire / magistrat introuvable.');
@@ -193,6 +194,7 @@ export class OrdresService {
         data: {
           annee: Number(dto.dateOrdre.slice(0, 4)),
           juridictionId: agent.juridictionId,
+          serviceId: agent.serviceId,
           fonctionnaireId: agent.id,
           gradeId: agent.gradeId,
           dateOrdre: dateVersBase(dto.dateOrdre),
@@ -240,6 +242,7 @@ export class OrdresService {
         data: {
           annee: Number(dto.dateOrdre.slice(0, 4)),
           juridictionId: agent.juridictionId,
+          serviceId: agent.serviceId,
           fonctionnaireId: agent.id,
           gradeId: agent.gradeId,
           dateOrdre: dateVersBase(dto.dateOrdre),

@@ -91,6 +91,8 @@ export class SituationService {
     ];
     // Un "responsable" ne voit que sa juridiction, quel que soit le filtre demandé
     if (u.juridictionId) conditions.push({ juridictionId: u.juridictionId });
+    // … et à ses chambres / sections, si l'administrateur les a précisées
+    if (u.servicesNoms) conditions.push({ service: { nom: { in: u.servicesNoms } } });
     if (f.juridictionId) conditions.push({ juridictionId: f.juridictionId });
     if (f.fonctionnaireId) conditions.push({ fonctionnaireId: f.fonctionnaireId });
     if (f.zone) conditions.push({ zone: f.zone });
