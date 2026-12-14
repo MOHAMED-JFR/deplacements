@@ -18,7 +18,7 @@ Prérequis : Node.js 22 ou plus, MySQL démarré (Laragon → *Start All*).
 ```bash
 npm install                 # une seule fois, depuis la racine
 cp backend/.env.example backend/.env   # puis remplir les valeurs
-npm run db:migrate          # crée les tables
+npm run db:migrate          # crée la base si besoin, les tables, puis le client Prisma (backend/src/generated)
 npm run db:seed             # grades, barème, juridictions, rôles, compte admin.national
 npm run dev                 # serveur (port 3000) + écrans (http://localhost:5173)
 ```
@@ -30,10 +30,11 @@ npm run dev                 # serveur (port 3000) + écrans (http://localhost:51
 | `npm test` | Tests du calcul (taux, jours, montants) |
 | `npm run test:api` | Tests de l'API complète sur la base `indemnites_test` (droits, cycle des ordres, numérotation) |
 | `npm run db:demo` | Développement uniquement : 60 agents fictifs + compte `responsable.casa` |
+| `npm run db:generate` | Régénère le client Prisma seul (déjà fait par `db:migrate`) |
 | `npm run build` | Compile le tout pour la production |
 | `npm start` | Lance la version compilée (sert aussi les écrans) |
-| `cd backend && npx prisma migrate dev --name <nom>` | Après une modification du schéma de la base |
-| `cd backend && npx prisma studio` | Explorer la base dans le navigateur |
+| `cd backend && node ../node_modules/prisma/build/index.js migrate dev --name <nom>` | Après une modification du schéma de la base |
+| `cd backend && node ../node_modules/prisma/build/index.js studio` | Explorer la base dans le navigateur |
 
 ## Où se trouve quoi
 
@@ -68,11 +69,23 @@ Fichiers dans `frontend/public/`, tirés du logo publié sur courdescomptes.ma (
 - Un agent ne peut pas avoir deux ordres enregistrés qui se chevauchent (anti double paiement).
 - Les dates/heures sont des heures marocaines « murales », saisies au pas de 15 minutes.
 
-## Dépendances : alerte connue et acceptée
+## Dépendances : alertes connues et acceptées
 
-`npm audit` signale `uuid` < 11.1.1 (sévérité modérée), utilisé par `exceljs`. La faille ne concerne que `uuid` v3/v5/v6 appelé avec un tampon ; `exceljs` n'appelle que `uuidv4()` sans tampon : sans effet ici. À revérifier à chaque mise à jour d'`exceljs`.
+`npm audit --omit=dev` signale 11 alertes (décembre 2026), toutes dans `exceljs` (lecture de fichiers zip, `uuid` avec tampon : non utilisés ici) ou dans les outils de Prisma (configuration, pas les requêtes). Leur seule « correction » est un retour à une version majeure plus ancienne : à refuser. Relancer l'audit chaque mois et appliquer les mises à jour simples après les tests.
 
-## Production (checklist)
+## Production
+
+```bash
+npm ci                      # dépendances exactes du package-lock.json
+npm run db:migrate          # tables + client Prisma (à chaque mise à jour)
+npm run db:seed             # première installation seulement
+npm run build               # frontend/dist + backend/dist
+npm start                   # http://127.0.0.1:3000 (écrans + API)
+```
+
+Avec npm 12, les avertissements « install-scripts … blocked » à l'installation sont normaux : argon2 fournit son module compilé, et le client Prisma est produit par `db:migrate`.
+
+### Checklist
 
 - `NODE_ENV=production`, `SESSION_SECRET` long et aléatoire, compte MySQL dédié (pas `root`).
 - Servir en HTTPS derrière Nginx ou IIS (le serveur écoute seulement sur 127.0.0.1).

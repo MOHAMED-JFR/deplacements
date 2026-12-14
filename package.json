@@ -11,7 +11,8 @@
     "build": "cd frontend && tsc --noEmit && vite build && cd ../backend && nest build",
     "start": "cd backend && node dist/main.js",
     "test": "cd backend && vitest run",
-    "db:migrate": "cd backend && prisma migrate deploy",
+    "db:migrate": "cd backend && prisma migrate deploy && prisma generate",
+    "db:generate": "cd backend && prisma generate",
     "db:seed": "cd backend && prisma db seed",
     "db:demo": "cd backend && tsx prisma/demo.ts",
     "test:api": "cd backend && vitest run --config ./vitest.config.e2e.ts"
