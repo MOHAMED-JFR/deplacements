@@ -21,4 +21,12 @@ Thumbs.db
 .idea/
 
 # Présentations et documents produits localement (jamais sur GitHub)
-docs/*.pptx
+# Tous les fichiers PowerPoint, dans n'importe quel dossier
+*.pptx
+*.ppt
+*.pptm
+*.potx
+*.potm
+*.ppsx
+*.pps
+*.odp

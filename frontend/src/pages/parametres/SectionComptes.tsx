@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, KeyRound, LoaderCircle, Lock, LockOpen, Pencil, Power, ShieldCheck, UserPlus } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { ChevronLeft, ChevronRight, Copy, KeyRound, LoaderCircle, Lock, LockOpen, Pencil, Power, ShieldCheck, UserPlus } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api } from '../../api';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
 import Fenetre from '../../composants/Fenetre';
@@ -39,6 +39,9 @@ const BADGE_ROLE: Record<Role, string> = {
   responsable: 'bg-sky-50 text-sky-800 border-sky-200',
 };
 
+/** Au-delà de ce nombre de comptes, la liste est découpée en pages */
+const COMPTES_PAR_PAGE = 10;
+
 const champ = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-cdc-600 focus:ring-2 focus:ring-cdc-100';
 
 /** Mot de passe provisoire lisible, ex : "Rabat-7K4m-Q9tz-2026" (à transmettre à l'utilisateur) */
@@ -70,6 +73,8 @@ export default function SectionComptes() {
   const [reinitialiser, setReinitialiser] = useState<Compte | null>(null);
   const [activation, setActivation] = useState<Compte | null>(null);
   const [deblocage, setDeblocage] = useState<Compte | null>(null);
+  const [page, setPage] = useState(1);
+  const haut = useRef<HTMLElement>(null);
 
   const { data: comptes, isPending, isError, error } = useQuery({
     queryKey: ['parametres', 'comptes'],
@@ -110,8 +115,19 @@ export default function SectionComptes() {
 
   const libellePermission = (code: string) => droits?.permissions.find((p) => p.code === code)?.libelle ?? code;
 
+  // Pagination : seulement au-delà de 10 comptes. La page reste valide si des comptes disparaissent de la liste.
+  const total = comptes?.length ?? 0;
+  const nbPages = Math.max(1, Math.ceil(total / COMPTES_PAR_PAGE));
+  const pageCourante = Math.min(page, nbPages);
+  const debut = (pageCourante - 1) * COMPTES_PAR_PAGE;
+  const comptesAffiches = comptes?.slice(debut, debut + COMPTES_PAR_PAGE) ?? [];
+  function allerA(p: number) {
+    setPage(p);
+    haut.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <section ref={haut} className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white shadow-sm">
       <header className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="flex items-center gap-2 font-bold text-slate-900"><ShieldCheck className="h-5 w-5 text-cdc-600" /> Comptes utilisateurs & droits</h2>
@@ -130,8 +146,9 @@ export default function SectionComptes() {
       ) : isError ? (
         <p className="p-6 text-sm text-red-700">{error.message}</p>
       ) : (
+        <>
         <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 md:grid-cols-2">
-          {comptes.map((c) => {
+          {comptesAffiches.map((c) => {
             const admin = c.role.code === 'admin';
             return (
               <article key={c.id} className={`flex min-w-0 flex-col rounded-xl border p-4 ${admin ? 'border-or-400 bg-amber-50/40' : c.actif ? 'border-slate-200' : 'border-slate-200 bg-slate-50 opacity-75'}`}>
@@ -185,6 +202,19 @@ export default function SectionComptes() {
             );
           })}
         </div>
+        {total > COMPTES_PAR_PAGE && (
+          <nav className="flex flex-col items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm text-slate-600 sm:flex-row sm:px-5" aria-label="Pagination des comptes">
+            <span>Comptes {debut + 1}–{Math.min(debut + COMPTES_PAR_PAGE, total)} sur {total}</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={pageCourante <= 1} onClick={() => allerA(pageCourante - 1)}
+                className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /> Précédent</button>
+              <span>Page {pageCourante} / {nbPages}</span>
+              <button type="button" disabled={pageCourante >= nbPages} onClick={() => allerA(pageCourante + 1)}
+                className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 disabled:opacity-40">Suivant <ChevronRight className="h-4 w-4" /></button>
+            </div>
+          </nav>
+        )}
+        </>
       )}
 
       {edition && droits && (
