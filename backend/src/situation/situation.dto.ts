@@ -44,6 +44,13 @@ export class SituationDto {
   @IsInt()
   juridictionId?: number;
 
+  /** Chambre / section / groupe, désigné par son nom : vaut pour la chambre de ce nom de chaque juridiction */
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() || undefined : value))
+  @IsOptional()
+  @IsString()
+  @Length(1, 160)
+  chambre?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

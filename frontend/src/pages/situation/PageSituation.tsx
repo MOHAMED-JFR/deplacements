@@ -16,7 +16,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import { avecTri, EnTeteTri, useTri, type EtatTri, type SensTri } from '../../composants/EnTeteTri';
@@ -24,7 +24,7 @@ import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dateFr, dirhams } from '../../format';
 import { estBooleen, modePdf, parametresUrl, useDiffere, usePreference, useSignalPdf } from '../../hooks';
 import { useReferentiels } from '../../referentiels';
-import type { StatutOrdre } from '../../types';
+import type { Service, StatutOrdre } from '../../types';
 import ChoixFonctionnaire, { type AgentChoisi } from '../ordres/ChoixFonctionnaire';
 import { nomMois } from './GraphiqueMensuel';
 import GraphiquesSituation from './GraphiquesSituation';
@@ -129,6 +129,18 @@ function Tuile({ libelle, valeur, unite, detail, icone: Icone, ton }: {
   );
 }
 
+const memeNom = (a: string, b: string) => a.trim().localeCompare(b.trim(), 'fr', { sensitivity: 'base' }) === 0;
+
+/** Noms de chambres sans doublon (une même chambre existe dans plusieurs juridictions), triés */
+function nomsDeChambres(services: Service[], juridictionId: string): string[] {
+  const noms: string[] = [];
+  for (const s of services) {
+    if (juridictionId && String(s.juridictionId) !== juridictionId) continue;
+    if (!noms.some((n) => memeNom(n, s.nom))) noms.push(s.nom.trim());
+  }
+  return noms.sort((a, b) => a.localeCompare(b, 'fr'));
+}
+
 const sensUrl = (v: string | null): SensTri => (v === 'desc' ? 'desc' : 'asc');
 
 export default function PageSituation() {
@@ -144,6 +156,7 @@ export default function PageSituation() {
   const [annee, setAnnee] = useState(url.has('pdf') ? (url.get('annee') ?? '') : String(anneeCourante));
   const [trimestre, setTrimestre] = useState(url.get('trimestre') ?? '');
   const [juridictionId, setJuridictionId] = useState(url.get('juridictionId') ?? '');
+  const [chambre, setChambre] = useState(url.get('chambre') ?? '');
   const [du, setDu] = useState(url.get('du') ?? '');
   const [au, setAu] = useState(url.get('au') ?? '');
   const [agent, setAgent] = useState<AgentChoisi | null>(() =>
@@ -171,13 +184,14 @@ export default function PageSituation() {
   const [export_, setExport] = useState(false);
 
   const q = useDiffere(recherche.trim());
-  useEffect(() => setPage(1), [q, annee, trimestre, juridictionId, du, au, agent, corps, statut, zone, taille, tri.cle, tri.sens]);
+  useEffect(() => setPage(1), [q, annee, trimestre, juridictionId, chambre, du, au, agent, corps, statut, zone, taille, tri.cle, tri.sens]);
 
   const filtres = new URLSearchParams();
   if (q) filtres.set('q', q);
   if (annee) filtres.set('annee', annee);
   if (annee && trimestre) filtres.set('trimestre', trimestre);
   if (juridictionId) filtres.set('juridictionId', juridictionId);
+  if (chambre) filtres.set('chambre', chambre);
   if (du) filtres.set('du', du);
   if (au) filtres.set('au', au);
   if (agent) filtres.set('fonctionnaireId', String(agent.id));
@@ -211,9 +225,17 @@ export default function PageSituation() {
     window.open(`/api/pdf/situation?${p}`, '_blank', 'noopener');
   }
 
-  const filtresActifs = Boolean(recherche || annee !== String(anneeCourante) || trimestre || juridictionId || du || au || agent || corps || statut || zone);
+  // Chambres / sections / groupes proposés : un nom par chambre (« Première Chambre » vaut pour chaque juridiction),
+  // limités à la juridiction choisie
+  const chambres = useMemo(() => nomsDeChambres(referentiels?.services ?? [], juridictionId), [referentiels, juridictionId]);
+  // La chambre choisie n'existe pas dans la nouvelle juridiction : on retire le filtre
+  useEffect(() => {
+    if (chambre && referentiels && !chambres.some((n) => memeNom(n, chambre))) setChambre('');
+  }, [chambre, referentiels, chambres]);
+
+  const filtresActifs = Boolean(recherche || annee !== String(anneeCourante) || trimestre || juridictionId || chambre || du || au || agent || corps || statut || zone);
   function reinitialiser() {
-    setRecherche(''); setAnnee(String(anneeCourante)); setTrimestre(''); setJuridictionId('');
+    setRecherche(''); setAnnee(String(anneeCourante)); setTrimestre(''); setJuridictionId(''); setChambre('');
     setDu(''); setAu(''); setAgent(null); setCorps(''); setStatut(''); setZone('');
   }
   function moisEnCours() {
@@ -248,6 +270,7 @@ export default function PageSituation() {
     annee ? `Exercice ${annee}${trimestre ? ` — T${trimestre}` : ''}` : 'Tous les exercices',
     du || au ? `Missions du ${du ? dateFr(du) : '…'} au ${au ? dateFr(au) : '…'}` : null,
     juridictionId ? referentiels?.juridictions.find((j) => String(j.id) === juridictionId)?.nom : null,
+    chambre || null,
     agent ? `${agent.nom} ${agent.prenom}` : null,
     corps ? (corps === 'magistrat' ? 'Magistrats' : 'Fonctionnaires') : null,
     statut ? { enregistre: 'Enregistrés', vise: 'Visés', regle: 'Réglés' }[statut] : null,
@@ -313,7 +336,7 @@ export default function PageSituation() {
           </div>
         </div>
         {filtresOuverts && (<>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <Champ libelle="Recherche rapide">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -343,6 +366,13 @@ export default function PageSituation() {
               disabled={!referentiels || referentiels.juridictions.length <= 1}>
               <option value="">Toutes les juridictions</option>
               {referentiels?.juridictions.map((j) => <option key={j.id} value={j.id}>{j.code} — {j.ville}</option>)}
+            </select>
+          </Champ>
+          <Champ libelle="Chambre / section / groupe">
+            <select className={champ} value={chambre} onChange={(e) => setChambre(e.target.value)}
+              disabled={!referentiels || chambres.length === 0}>
+              <option value="">{juridictionId ? 'Toutes les chambres' : 'Toutes les chambres (toutes juridictions)'}</option>
+              {chambres.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </Champ>
         </div>

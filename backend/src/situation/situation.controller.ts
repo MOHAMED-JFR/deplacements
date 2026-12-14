@@ -57,6 +57,7 @@ function descriptionFiltres(f: SituationDto): string[] {
   if (f.annee) t.push(`Exercice ${f.annee}${f.trimestre ? `, T${f.trimestre}` : ''}`);
   if (f.du || f.au) t.push(`Missions du ${f.du ?? '…'} au ${f.au ?? '…'}`);
   if (f.juridictionId) t.push(`Juridiction n° ${f.juridictionId}`);
+  if (f.chambre) t.push(`Chambre / section : ${f.chambre}`);
   if (f.zone) t.push(f.zone === 'interieur' ? 'Intérieur' : 'Étranger');
   if (f.statut) t.push(`Statut : ${f.statut}`);
   if (f.corps) t.push(f.corps === 'magistrat' ? 'Magistrats' : 'Fonctionnaires');

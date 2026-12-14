@@ -94,6 +94,8 @@ export class SituationService {
     // … et à ses chambres / sections, si l'administrateur les a précisées
     if (u.servicesNoms) conditions.push({ service: { nom: { in: u.servicesNoms } } });
     if (f.juridictionId) conditions.push({ juridictionId: f.juridictionId });
+    // Chambre de l'agent au moment de la mission (gardée dans l'ordre), comparée par nom
+    if (f.chambre) conditions.push({ service: { nom: f.chambre } });
     if (f.fonctionnaireId) conditions.push({ fonctionnaireId: f.fonctionnaireId });
     if (f.zone) conditions.push({ zone: f.zone });
     if (f.corps) conditions.push({ grade: { corps: f.corps } });

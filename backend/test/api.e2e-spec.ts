@@ -407,6 +407,18 @@ describe('Périmètre par chambre / section', () => {
     await maj({ juridictionId: null, servicesNoms: [] });
     expect(await agentsVus()).toEqual([ids.agentA, ids.autreA, ids.agentB].sort());
     await s.get(`/api/ordres-mission/${o2.uid}`).expect(200);
+
+    // Filtre « Chambre / section / groupe » de la situation : par nom (sans tenir compte des majuscules), toutes juridictions
+    const registre = async (filtres: string) =>
+      (await sessions.admin.get(`/api/situation?annee=2025&taille=500&${filtres}`).expect(200)).body.registre.elements.map((l: { uid: string }) => l.uid);
+    const parNom = await registre(`chambre=${encodeURIComponent(nom.toUpperCase())}`);
+    expect(parNom).toEqual(expect.arrayContaining([o1.uid, o3.uid]));
+    expect(parNom).not.toContain(o2.uid);
+    // … et limité à une juridiction quand elle est choisie aussi
+    expect(await registre(`chambre=${encodeURIComponent(nom)}&juridictionId=${ids.a}`)).toEqual([o1.uid]);
+    expect(await registre(`chambre=${encodeURIComponent(`Deuxième Chambre ${RUN}`)}`)).toEqual([o2.uid]);
+    // L'export Excel suit le même filtre
+    await sessions.admin.get(`/api/situation/export?annee=2025&chambre=${encodeURIComponent(nom)}`).expect(200);
   });
 });
 
