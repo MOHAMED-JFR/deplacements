@@ -183,8 +183,9 @@ export default function PageJournal() {
 
   return (
     <>
-    {/* Écran ; à l'impression et dans le PDF, c'est la mise en page d'ImpressionJournal qui apparaît */}
-    <div className="space-y-5 print:hidden">
+    {/* Écran ; à l'impression et dans le PDF, c'est la mise en page d'ImpressionJournal qui apparaît
+        (l'écran n'est pas construit pour le PDF : jusqu'à 1000 lignes de moins à préparer) */}
+    {!pdf && <div className="space-y-5 print:hidden">
       <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
         <div>
           <p className="flex flex-wrap items-center gap-2 text-[11px] font-bold tracking-widest text-amber-700 uppercase">
@@ -386,7 +387,7 @@ export default function PageJournal() {
           ) : <p className="text-sm text-slate-500">Aucun détail.</p>}
         </Fenetre>
       )}
-    </div>
+    </div>}
     {data && <ImpressionJournal data={data} filtres={libelleFiltres} auteur={utilisateur?.nomComplet ?? ''} />}
     </>
   );

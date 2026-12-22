@@ -146,7 +146,7 @@ const sensUrl = (v: string | null): SensTri => (v === 'desc' ? 'desc' : 'asc');
 export default function PageSituation() {
   const { peut, utilisateur } = useAuth();
   const notifier = useNotifier();
-  const { data: referentiels } = useReferentiels();
+  const { data: referentiels, isPending: referentielsEnAttente } = useReferentiels();
   const anneeCourante = Number(aujourdhui().slice(0, 4));
 
   // Filtres de départ lus dans l'adresse (utilisé pour le PDF : la page est ouverte avec les filtres choisis)
@@ -210,7 +210,8 @@ export default function PageSituation() {
     placeholderData: keepPreviousData,
   });
 
-  useSignalPdf(Boolean(s) && !isFetching, isError ? error.message : null);
+  // Les référentiels donnent le nom de la juridiction filtrée, imprimé dans l'en-tête du PDF
+  useSignalPdf(Boolean(s) && !isFetching && !referentielsEnAttente, isError ? error.message : null);
 
   /** PDF de la situation avec les filtres et l'onglet affichés, dans un nouvel onglet */
   function ouvrirPdf() {
@@ -286,8 +287,9 @@ export default function PageSituation() {
 
   return (
     <>
-    {/* Écran ; à l'impression et dans le PDF, c'est la mise en page d'ImpressionSituation qui apparaît */}
-    <div className="space-y-5 print:hidden">
+    {/* Écran ; à l'impression et dans le PDF, c'est la mise en page d'ImpressionSituation qui apparaît
+        (l'écran, ses tableaux et ses graphiques ne sont pas construits pour le PDF) */}
+    {!pdf && <div className="space-y-5 print:hidden">
       {/* En-tête */}
       <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
         <div>
@@ -527,7 +529,7 @@ export default function PageSituation() {
           </section>
         </div>
       )}
-    </div>
+    </div>}
     {s && (
       <ImpressionSituation s={s} onglet={onglet} colonnes={colonnes} triCumul={triCumul.tri} filtres={libelleFiltres.filter((x): x is string => Boolean(x))} auteur={utilisateur?.nomComplet ?? ''} />
     )}

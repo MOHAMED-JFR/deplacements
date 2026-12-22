@@ -3,11 +3,12 @@ import {
   GatewayTimeoutException,
   Injectable,
   Logger,
+  OnApplicationBootstrap,
   OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import puppeteer, { type Browser } from 'puppeteer-core';
+import puppeteer, { type Browser, type BrowserContext, type Page } from 'puppeteer-core';
 import { NOM_COOKIE_SESSION } from '../session.js';
 
 /**
@@ -27,29 +28,53 @@ const NAVIGATEURS_CONNUS = [
 
 const MAX_SIMULTANES = 3;
 const DELAI_MS = 30_000;
+/** Attente avant de réessayer de préparer une page (les écrans ne sont pas encore servis au démarrage) */
+const REESSAI_PREPARATION_MS = 3_000;
+const MAX_ESSAIS_PREPARATION = 10;
 
 export interface OptionsPdf {
   /** Paysage pour les tableaux larges (situation, journal) */
   paysage?: boolean;
+  /** Sans balisage d'accessibilité : bien plus léger et rapide pour un registre de centaines de lignes */
+  sansBalises?: boolean;
+}
+
+/** Page isolée (contexte privé), utilisée pour un seul PDF puis fermée */
+interface PageIsolee {
+  contexte: BrowserContext;
+  page: Page;
 }
 
 /**
  * Transforme une page de l'application en PDF avec le navigateur installé sur le serveur (Edge ou Chrome).
  * La page est rendue avec la session de l'utilisateur qui demande le PDF : il n'y voit que ce qu'il a le droit de voir.
+ *
+ * Pour répondre vite, le navigateur démarre avec le serveur et une page d'avance est gardée prête, application déjà
+ * chargée mais SANS session. Elle ne reçoit la session d'un utilisateur qu'au moment de sa demande, ne sert qu'une fois,
+ * puis est fermée : rien n'est partagé entre utilisateurs.
  */
 @Injectable()
-export class PdfService implements OnModuleDestroy {
+export class PdfService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(PdfService.name);
   private navigateur?: Promise<Browser>;
   private enCours = 0;
   private readonly attente: (() => void)[] = [];
   private readonly base: URL;
+  /** Page d'avance, prête à servir (null : aucune) */
+  private avance: PageIsolee | null = null;
+  private preparation = false;
+  private arret = false;
 
   constructor(private readonly config: ConfigService) {
     const production = config.get('NODE_ENV') === 'production';
     const port = config.get('API_PORT') ?? 3000;
     // Adresse où le navigateur sans écran trouve les pages : Vite en développement, le serveur lui-même en production
     this.base = new URL(config.get<string>('URL_PAGES_PDF') ?? (production ? `http://127.0.0.1:${port}` : 'http://localhost:5173'));
+  }
+
+  /** Prépare le navigateur dès le démarrage, sans retarder ni bloquer le serveur (inutile pendant les tests) */
+  onApplicationBootstrap() {
+    if (this.config.get('NODE_ENV') !== 'test') void this.preparerAvance();
   }
 
   /** Navigateurs installés, dans l'ordre d'essai (NAVIGATEUR_PDF en premier s'il est indiqué) */
@@ -76,6 +101,7 @@ export class PdfService implements OnModuleDestroy {
         const b = await puppeteer.launch({
           executablePath,
           headless: true,
+          pipe: true, // le navigateur s'arrête avec le serveur, même si celui-ci est interrompu brutalement
           timeout: 20_000,
           args: ['--disable-extensions', '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-background-networking'],
         });
@@ -96,7 +122,10 @@ export class PdfService implements OnModuleDestroy {
     if (!this.navigateur) {
       this.navigateur = this.lancer()
         .then((b) => {
-          b.on('disconnected', () => (this.navigateur = undefined));
+          b.on('disconnected', () => {
+            this.navigateur = undefined;
+            this.avance = null;
+          });
           return b;
         })
         .catch((e) => {
@@ -117,6 +146,59 @@ export class PdfService implements OnModuleDestroy {
     this.attente.shift()?.();
   }
 
+  /** Ouvre une page dans un contexte privé : aucun cookie partagé entre utilisateurs */
+  private async ouvrirPage(): Promise<PageIsolee> {
+    const navigateur = await this.obtenirNavigateur();
+    const contexte = await navigateur.createBrowserContext();
+    try {
+      const page = await contexte.newPage();
+      page.setDefaultTimeout(DELAI_MS);
+
+      // La page ne peut charger que des ressources de l'application elle-même
+      await page.setRequestInterception(true);
+      page.on('request', (r) => {
+        const cible = r.url();
+        if (cible.startsWith(`${this.base.origin}/`) || cible.startsWith('data:') || cible.startsWith('blob:')) void r.continue().catch(() => undefined);
+        else void r.abort().catch(() => undefined);
+      });
+      await page.emulateMediaType('print');
+      return { contexte, page };
+    } catch (e) {
+      await contexte.close().catch(() => undefined);
+      throw e;
+    }
+  }
+
+  /** Prépare la page d'avance : l'écran de connexion charge toute l'application, sans aucune session */
+  private async preparerAvance(essai = 1): Promise<void> {
+    if (this.arret || this.avance || (this.preparation && essai === 1)) return;
+    this.preparation = true;
+    let p: PageIsolee | undefined;
+    try {
+      p = await this.ouvrirPage();
+      await p.page.goto(new URL('/connexion', this.base).toString(), { waitUntil: 'networkidle0' });
+      if (this.arret) await p.contexte.close();
+      else this.avance = p;
+      this.preparation = false;
+    } catch (e) {
+      await p?.contexte.close().catch(() => undefined);
+      if (!this.arret && essai < MAX_ESSAIS_PREPARATION) {
+        setTimeout(() => void this.preparerAvance(essai + 1), REESSAI_PREPARATION_MS).unref();
+        return;
+      }
+      // Sans gravité : le prochain PDF ouvrira sa propre page (un peu plus lent) et relancera la préparation
+      this.preparation = false;
+      if (!this.arret) this.logger.warn(`Page PDF d'avance non préparée : ${String((e as Error).message).split('\n')[0]}`);
+    }
+  }
+
+  /** Donne la page d'avance si elle est prête, sinon en ouvre une */
+  private async prendrePage(): Promise<PageIsolee> {
+    const p = this.avance;
+    this.avance = null;
+    return p && !p.page.isClosed() ? p : this.ouvrirPage();
+  }
+
   /**
    * @param chemin chemin de la page à imprimer, ex : /ordres/abc/imprimer/ordre-mission?pdf=1
    * @param enTeteCookie en-tête Cookie de la requête de l'utilisateur
@@ -129,10 +211,11 @@ export class PdfService implements OnModuleDestroy {
     if (url.origin !== this.base.origin) throw new ServiceUnavailableException('Adresse de page refusée.');
 
     await this.place();
-    const navigateur = await this.obtenirNavigateur();
-    // Contexte privé, propre à cette demande : aucun cookie partagé entre utilisateurs
-    const contexte = await navigateur.createBrowserContext();
+    let contexte: BrowserContext | undefined;
     try {
+      const p = await this.prendrePage();
+      contexte = p.contexte;
+      const page = p.page;
       await contexte.setCookie({
         name: NOM_COOKIE_SESSION,
         value: session,
@@ -141,28 +224,20 @@ export class PdfService implements OnModuleDestroy {
         httpOnly: true,
         sameSite: 'Strict',
       });
-      const page = await contexte.newPage();
-      page.setDefaultTimeout(DELAI_MS);
-
-      // La page ne peut charger que des ressources de l'application elle-même
-      await page.setRequestInterception(true);
-      page.on('request', (r) => {
-        const cible = r.url();
-        if (cible.startsWith(this.base.origin) || cible.startsWith('data:') || cible.startsWith('blob:')) void r.continue();
-        else void r.abort();
-      });
 
       await page.setViewport(options.paysage ? { width: 1400, height: 900 } : { width: 900, height: 1200 });
-      await page.emulateMediaType('print');
-      await page.goto(url.toString(), { waitUntil: 'networkidle0' });
+      await page.goto(url.toString(), { waitUntil: 'domcontentloaded' });
 
       // La page signale qu'elle a fini de charger ses données (ou qu'elle a rencontré une erreur)
       await page.waitForSelector('body[data-pdf-pret], body[data-pdf-erreur]');
       const erreur = await page.$eval('body', (b) => b.getAttribute('data-pdf-erreur'));
       if (erreur) throw new ServiceUnavailableException(erreur);
+      // … puis on attend les polices et les images (sceau) réellement présentes dans le document
+      await page.waitForFunction('document.fonts.status === "loaded" && [...document.images].every((i) => i.complete)');
 
       const pdf = await page.pdf({
         printBackground: true,
+        tagged: !options.sansBalises,
         ...(options.paysage
           ? {
               format: 'A4',
@@ -185,12 +260,14 @@ export class PdfService implements OnModuleDestroy {
       }
       throw e;
     } finally {
-      await contexte.close().catch(() => undefined);
+      await contexte?.close().catch(() => undefined);
       this.liberer();
+      if (this.enCours === 0) void this.preparerAvance();
     }
   }
 
   async onModuleDestroy() {
+    this.arret = true;
     const b = await this.navigateur?.catch(() => undefined);
     await b?.close().catch(() => undefined);
   }

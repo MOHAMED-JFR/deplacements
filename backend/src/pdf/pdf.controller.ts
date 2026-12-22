@@ -98,7 +98,7 @@ export class PdfController {
   @Permission('journal.voir')
   async journal(@Utilisateur() u: UtilisateurConnecte, @Query() f: JournalDto, @Req() req: Request, @Res() res: Response) {
     await this.envoyer(res, async () => {
-      const contenu = await this.pdf.generer(`/journal?${versQuery(f)}`, req.headers.cookie, { paysage: true });
+      const contenu = await this.pdf.generer(`/journal?${versQuery(f)}`, req.headers.cookie, { paysage: true, sansBalises: true });
       await this.audit.journaliser({ action: 'journal.imprimer', utilisateurId: u.id, entite: 'journal', details: { filtres: f }, req });
       return { fichier: `Journal_audit_${new Date().toISOString().slice(0, 10)}.pdf`, contenu };
     });
