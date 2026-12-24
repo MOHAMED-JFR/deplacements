@@ -66,6 +66,7 @@ export const ENTITES: Record<string, string> = {
   fonctionnaire: 'Agent',
   utilisateur: 'Compte',
   bareme: 'Barème',
+  exercice: 'Exercice (crédits)',
   situation: 'Situation',
   journal: 'Journal',
 };
@@ -79,6 +80,7 @@ export const CHAMPS: Record<string, string> = {
   permissionsSupplementaires: 'Droits en plus', juridictionId: 'Juridiction (n°)',
   annee: 'Exercice', trimestre: 'Trimestre', onglet: 'Onglet', colonnes: 'Colonnes', tri: 'Tri', sens: 'Sens',
   triCumul: 'Tri des cumuls', sensCumul: 'Sens', categorie: 'Nature', entite: 'Entité', q: 'Recherche', du: 'Du', au: 'Au',
+  interieur: 'Crédit intérieur (DH)', etranger: 'Crédit étranger (DH)', montant: 'Montant (DH)', disponible: 'Solde disponible',
   zone: 'Régime', corps: 'Corps', fonctionnaireId: 'Agent (n°)', agentNom: 'Agent',
 };
 

@@ -10,7 +10,7 @@ import type { CompteDto, NouveauCompteDto } from './parametres.dto.js';
 import { memeNom } from '../commun/perimetre.js';
 
 /** Droits réservés à l'administrateur national : jamais accordés à un autre compte. */
-const RESERVES_ADMIN = ['baremes.modifier', 'utilisateurs.gerer', 'journal.voir'];
+const RESERVES_ADMIN = ['baremes.modifier', 'credits.gerer', 'utilisateurs.gerer', 'journal.voir'];
 
 const SELECTION = {
   id: true,

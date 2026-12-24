@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service.js';
+import { CreditsService, ISOLATION_CREDIT } from '../credits/credits.service.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import type { Prisma, StatutOrdre } from '../generated/prisma/client.js';
 import { calculerOrdre, type ResultatOrdre } from '../indemnites/calcul-ordre.js';
@@ -44,6 +45,7 @@ export class OrdresService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly credits: CreditsService,
   ) {}
 
   // ───────────── Lecture ─────────────
@@ -188,6 +190,7 @@ export class OrdresService {
     const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
     const calcul = this.calculer(dto.zone, bareme, dto.etapes);
     this.verifierPays(dto);
+    await this.credits.refuserSiCloture(Number(dto.dateOrdre.slice(0, 4)));
     const lieuEmission = await this.villeDuCompte(u.id);
 
     const uid = await this.prisma.$transaction(async (tx) => {
@@ -214,7 +217,7 @@ export class OrdresService {
       if (enregistrer) await this.verrouiller(tx, o.id, u);
       else await this.verifierChevauchement(tx, o.id);
       return o.uid;
-    });
+    }, ISOLATION_CREDIT);
 
     const resultat = await this.detail(u, uid);
     await this.audit.journaliser({
@@ -237,6 +240,7 @@ export class OrdresService {
     const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
     const calcul = this.calculer(dto.zone, bareme, dto.etapes);
     this.verifierPays(dto);
+    await this.credits.refuserSiCloture(Number(dto.dateOrdre.slice(0, 4)));
 
     await this.prisma.$transaction(async (tx) => {
       const maj = await tx.ordreMission.updateMany({
@@ -264,7 +268,7 @@ export class OrdresService {
       // Le verrouillage refait le contrôle de chevauchement
       if (enregistrer) await this.verrouiller(tx, existant.id, u);
       else await this.verifierChevauchement(tx, existant.id);
-    });
+    }, ISOLATION_CREDIT);
 
     const resultat = await this.detail(u, uid);
     await this.audit.journaliser({
@@ -297,7 +301,7 @@ export class OrdresService {
         await tx.deplacement.update({ where: { id: d.id }, data: this.resultatEtape(calcul, i) });
       }
       await this.verrouiller(tx, o.id, u);
-    });
+    }, ISOLATION_CREDIT);
 
     const resultat = await this.detail(u, uid);
     await this.audit.journaliser({
@@ -418,10 +422,11 @@ export class OrdresService {
     }
   }
 
-  /** Verrouillage : contrôle du chevauchement (de nouveau : des brouillons ont pu être saisis entre-temps), puis attribution des deux numéros. */
+  /** Verrouillage : contrôle du chevauchement (de nouveau : des brouillons ont pu être saisis entre-temps), contrôle du crédit annuel, puis attribution des deux numéros. */
   private async verrouiller(tx: Tx, id: number, u: UtilisateurConnecte) {
     await this.verifierChevauchement(tx, id);
     const o = await tx.ordreMission.findUniqueOrThrow({ where: { id }, include: { juridiction: true } });
+    await this.credits.exiger(tx, o.annee, o.zone, o.totalNet.toFixed(2));
 
     // Compteur par juridiction et par année ; la ligne reste verrouillée jusqu'à la fin de la transaction.
     await tx.$executeRaw`

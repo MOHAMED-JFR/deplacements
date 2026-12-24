@@ -597,6 +597,121 @@ describe('Paramètres : barème historisé', () => {
   });
 });
 
+/** Années lointaines : un exercice ouvert impose un crédit aux années suivantes, les autres tests ne doivent pas être concernés. */
+describe('Crédits annuels et clôture', () => {
+  const AN = 2090;
+  const credits = '/api/credits/exercices';
+  const net = (n: number) => n.toFixed(2);
+  let deja = 0; // ordres laissés dans cette année par les lancements précédents
+
+  // Les seules données retirées par ces tests : leurs propres exercices (sinon le lancement suivant ne pourrait pas les rouvrir)
+  const nettoyer = async () => {
+    await prisma.creditMouvement.deleteMany({ where: { annee: { gte: AN } } });
+    await prisma.exercice.deleteMany({ where: { annee: { gte: AN } } });
+  };
+  beforeAll(async () => {
+    await nettoyer();
+    const s = await prisma.ordreMission.aggregate({ where: { annee: AN, zone: 'interieur', deletedAt: null, statut: { not: 'brouillon' } }, _sum: { totalNet: true } });
+    deja = Number(s._sum.totalNet ?? 0);
+  });
+  afterAll(nettoyer);
+
+  /** 180 DH : une journée à 3 taux de 60 DH */
+  const mission = (agent: number, jour: string, annee = AN) => ({
+    ...ordre(agent, [{ departLe: `${annee}-${jour}T05:00`, retourLe: `${annee}-${jour}T21:00` }]), dateOrdre: `${annee}-01-10`,
+  });
+  const enregistrer = (agent: number, jour: string, annee = AN) => sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H).send(mission(agent, jour, annee));
+  const solde = async () => (await sessions.admin.get('/api/credits').expect(200)).body.find((e: { annee: number }) => e.annee === AN).soldes.interieur;
+  const ajuster = async (montant: number) => sessions.admin.post(`${credits}/${AN}/mouvements`).set(H).send({ zone: 'interieur', montant: net(montant), motif: 'Ajustement de test' });
+
+  it('réservé à l’administrateur ; sans exercice ouvert, rien n’est limité', async () => {
+    await sessions.respAdmin.get('/api/credits').expect(403);
+    await sessions.respAdmin.post(credits).set(H).send({ annee: AN, interieur: '1', etranger: '1' }).expect(403);
+    expect((await sessions.respAdmin.get(`/api/credits/disponible?annee=${AN}&zone=interieur`).expect(200)).body).toEqual({ etat: 'sans_limite', disponible: null });
+    await enregistrer(ids.agentA, '02-01').expect(201);
+    deja += 180;
+  });
+
+  it('ouverture : couvre au moins les ordres déjà enregistrés, une seule fois', async () => {
+    await sessions.admin.post(credits).set(H).send({ annee: AN, interieur: net(deja - 1), etranger: '1000' }).expect(400);
+    await sessions.admin.post(credits).set(H).send({ annee: AN, interieur: '-5', etranger: '1000' }).expect(400);
+    await sessions.admin.post(credits).set(H).send({ annee: AN, interieur: net(deja + 400).replace('.', ','), etranger: '1 000', reference: 'Décision de test' }).expect(201);
+    await sessions.admin.post(credits).set(H).send({ annee: AN, interieur: '99999999', etranger: '1000' }).expect(409);
+    expect(await solde()).toMatchObject({ credit: net(deja + 400), disponible: '400.00' });
+  });
+
+  it('un brouillon ne consomme rien ; l’enregistrement consomme, la suppression libère, le règlement passe en réglé', async () => {
+    const b = (await sessions.respAdmin.post('/api/ordres-mission').set(H).send(mission(ids.agentA, '02-02')).expect(201)).body;
+    expect((await solde()).disponible).toBe('400.00');
+    await sessions.respAdmin.post(`/api/ordres-mission/${b.uid}/enregistrer`).set(H).expect(200);
+    expect((await solde()).disponible).toBe('220.00');
+    await sessions.respAdmin.delete(`/api/ordres-mission/${b.uid}`).set(H).send({ motif: 'Erreur de saisie' }).expect((r) => expect(r.status).toBeLessThan(300));
+    expect((await solde()).disponible).toBe('400.00');
+
+    const o = (await enregistrer(ids.agentA, '02-03').expect(201)).body;
+    const avant = await solde();
+    await sessions.respAdmin.post(`/api/ordres-mission/${o.uid}/viser`).set(H).expect(200);
+    await sessions.regisseur.post(`/api/ordres-mission/${o.uid}/regler`).set(H).expect(200);
+    const apres = await solde();
+    expect(Number(apres.regle) - Number(avant.regle)).toBe(180);
+    expect(apres.disponible).toBe('220.00');
+  });
+
+  it('refuse l’ordre qui dépasse, avec le montant manquant ; il peut rester en brouillon', async () => {
+    await ajuster(-120).then((r) => expect(r.status).toBe(201)); // il reste 100
+    const r = await enregistrer(ids.agentA, '02-04').expect(409);
+    expect(r.body.message).toContain('Crédit insuffisant');
+    expect(r.body.message).toContain('manque 80,00 DH');
+    const b = (await sessions.respAdmin.post('/api/ordres-mission').set(H).send(mission(ids.agentA, '02-04')).expect(201)).body;
+    await sessions.respAdmin.post(`/api/ordres-mission/${b.uid}/enregistrer`).set(H).expect(409);
+    // Diminution au-delà du disponible refusée ; exactement le montant nécessaire suffit
+    expect((await ajuster(-100.01)).status).toBe(400);
+    expect((await ajuster(80)).status).toBe(201);
+    await sessions.respAdmin.post(`/api/ordres-mission/${b.uid}/enregistrer`).set(H).expect(200);
+    expect((await solde()).disponible).toBe('0.00');
+  });
+
+  it('ordres simultanés : le crédit ne peut jamais être dépassé', async () => {
+    for (const jour of ['03-01', '03-02', '03-03', '03-04']) {
+      expect((await ajuster(200)).status).toBe(201); // de quoi payer un seul ordre de 180 DH
+      const reste = Number((await solde()).disponible);
+      const reponses = await Promise.all([ids.agentA, ids.autreA, ids.agentB].map((a) => enregistrer(a, jour)));
+      expect(reponses.map((x) => x.status).sort()).toEqual([201, 409, 409]);
+      const fin = Number((await solde()).disponible);
+      expect(fin).toBe(reste - 180);
+      expect((await ajuster(-fin)).status).toBe(201);
+    }
+  });
+
+  it('situation : crédits visibles, sauf pour un compte limité à une juridiction', async () => {
+    expect((await sessions.respAdmin.get(`/api/credits/situation?annee=${AN}`).expect(200)).body.exercice.soldes.etranger.disponible).toBe('1000.00');
+    expect((await sessions.respA.get(`/api/credits/situation?annee=${AN}`).expect(200)).body.exercice).toBeNull();
+  });
+
+  it('clôture : plus d’ordre ni de mouvement ; l’année suivante exige son propre crédit', async () => {
+    const enAttente = (await sessions.admin.get('/api/credits').expect(200)).body[0].nonRegles;
+    expect(enAttente).toBeGreaterThan(0);
+    await sessions.admin.post(`${credits}/${AN}/cloture`).set(H).expect(200);
+    await enregistrer(ids.agentA, '04-01').expect(409);
+    await sessions.respAdmin.post('/api/ordres-mission').set(H).send(mission(ids.agentA, '04-01')).expect(409);
+    expect((await ajuster(50)).status).toBe(409);
+
+    // Aucun report : 2091 n'a pas de crédit tant qu'il n'est pas ouvert
+    const r = await enregistrer(ids.agentA, '04-01', AN + 1).expect(409);
+    expect(r.body.message).toContain(`Aucun crédit n’est ouvert pour l’exercice ${AN + 1}`);
+    const s = await prisma.ordreMission.aggregate({ where: { annee: AN + 1, zone: 'interieur', deletedAt: null, statut: { not: 'brouillon' } }, _sum: { totalNet: true } });
+    await sessions.admin.post(credits).set(H).send({ annee: AN + 1, interieur: net(Number(s._sum.totalNet ?? 0) + 180), etranger: '0' }).expect(201);
+    await enregistrer(ids.agentA, '04-01', AN + 1).expect(201);
+
+    // Réouverture en cas d'erreur, avec un motif ; tout est au journal
+    await sessions.admin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'x' }).expect(400);
+    await sessions.admin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'Clôture par erreur' }).expect(200);
+    for (const action of ['exercice.ouvrir', 'credit.modifier', 'exercice.cloturer', 'exercice.rouvrir']) {
+      expect(await prisma.journalAudit.findFirst({ where: { action, entiteId: AN } })).not.toBeNull();
+    }
+  });
+});
+
 describe('Paramètres : comptes utilisateurs et mots de passe', () => {
   const identifiant = `regis.${RUN.toLowerCase()}`;
   const PROVISOIRE = 'Provisoire-2026-abc';

@@ -26,6 +26,7 @@ const PERMISSIONS: Record<string, string> = {
   'situation.voir': 'Consulter la situation des déplacements',
   'situation.exporter': 'Exporter la situation (Excel)',
   'baremes.modifier': 'Modifier le barème des indemnités',
+  'credits.gerer': 'Gérer les crédits annuels et la clôture',
   'utilisateurs.gerer': 'Gérer les comptes utilisateurs',
   'journal.voir': "Consulter le journal d'audit",
 };

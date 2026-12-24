@@ -20,6 +20,10 @@ export const EVENEMENTS: Record<string, { libelle: string; categorie: Categorie 
   'situation.exporter': { libelle: 'Export Excel de la situation', categorie: 'missions' },
   'situation.imprimer': { libelle: 'PDF de la situation', categorie: 'missions' },
   'bareme.modifier': { libelle: 'Modification du barème', categorie: 'missions' },
+  'exercice.ouvrir': { libelle: 'Ouverture d’un exercice (crédits annuels)', categorie: 'missions' },
+  'credit.modifier': { libelle: 'Augmentation ou diminution d’un crédit', categorie: 'missions' },
+  'exercice.cloturer': { libelle: 'Clôture d’un exercice', categorie: 'missions' },
+  'exercice.rouvrir': { libelle: 'Réouverture d’un exercice', categorie: 'missions' },
 
   // Personnel
   'fonctionnaire.creer': { libelle: 'Ajout d’un fonctionnaire / magistrat', categorie: 'personnel' },

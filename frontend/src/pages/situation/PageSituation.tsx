@@ -19,6 +19,8 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
+import JaugeCredit from '../../composants/JaugeCredit';
+import { useCreditsSituation } from '../../credits';
 import { avecTri, EnTeteTri, useTri, type EtatTri, type SensTri } from '../../composants/EnTeteTri';
 import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dateFr, dirhams } from '../../format';
@@ -212,6 +214,8 @@ export default function PageSituation() {
 
   // Les référentiels donnent le nom de la juridiction filtrée, imprimé dans l'en-tête du PDF
   useSignalPdf(Boolean(s) && !isFetching && !referentielsEnAttente, isError ? error.message : null);
+
+  const creditsAnnee = useCreditsSituation(annee, !pdf).data?.exercice;
 
   /** PDF de la situation avec les filtres et l'onglet affichés, dans un nouvel onglet */
   function ouvrirPdf() {
@@ -436,6 +440,19 @@ export default function PageSituation() {
             <Tuile libelle="Bénéficiaires & missions" valeur={String(r!.nbMissions)} unite="missions" icone={Users} ton="neutre"
               detail={<>{r!.nbAgents} agent(s) • {r!.nbJours} jour(s) cumulé(s)</>} />
           </section>
+
+          {/* Crédits de l'exercice : chiffres de toute la Cour, quels que soient les autres filtres */}
+          {creditsAnnee && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="mb-3 text-sm font-semibold text-slate-800">
+                Crédits de l’exercice {creditsAnnee.annee}{creditsAnnee.clotureLe && ' (clôturé)'} <span className="font-normal text-slate-500">— toute la Cour, indépendamment des autres filtres</span>
+              </h2>
+              <div className="grid gap-4 md:grid-cols-2">
+                <JaugeCredit zone="interieur" solde={creditsAnnee.soldes.interieur} />
+                <JaugeCredit zone="etranger" solde={creditsAnnee.soldes.etranger} />
+              </div>
+            </section>
+          )}
 
           <GraphiquesSituation s={s!} />
 

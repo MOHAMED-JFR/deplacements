@@ -6,6 +6,7 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CreditsModule } from './credits/credits.module.js';
 import { validerEnv } from './config/env.js';
 import { ParametresModule } from './parametres/parametres.module.js';
 import { PdfModule } from './pdf/pdf.module.js';
@@ -43,6 +44,7 @@ const production = process.env.NODE_ENV === 'production';
     AuthModule,
     ReferentielsModule,
     FonctionnairesModule,
+    CreditsModule,
     OrdresModule,
     SituationModule,
     ParametresModule,

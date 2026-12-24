@@ -250,6 +250,9 @@ model Utilisateur {
   ordresVises         OrdreMission[]          @relation("OrdreVisePar")
   ordresRegles        OrdreMission[]          @relation("OrdreReglePar")
   ordresSupprimes     OrdreMission[]          @relation("OrdreSupprimePar")
+  exercicesOuverts    Exercice[]              @relation("ExerciceCreePar")
+  exercicesClotures   Exercice[]              @relation("ExerciceCloturePar")
+  creditsMouvements   CreditMouvement[]
   createdAt           DateTime                @default(now()) @map("created_at")
   updatedAt           DateTime                @updatedAt @map("updated_at")
 
@@ -334,6 +337,7 @@ model OrdreMission {
 
   @@index([juridictionId, annee])
   @@index([statut, dateOrdre])
+  @@index([annee, zone, statut])
   @@map("ordres_mission")
 }
 
@@ -367,6 +371,39 @@ model Deplacement {
   @@unique([ordreMissionId, numeroEtape])
   @@index([departLe])
   @@map("deplacements")
+}
+
+// ───────────────────── Crédits annuels ─────────────────────
+
+/// Exercice budgétaire ouvert par l'administrateur. Clôturé : plus aucun nouvel ordre à cette année.
+model Exercice {
+  annee        Int               @id @db.SmallInt
+  clotureLe    DateTime?         @map("cloture_le")
+  clotureParId Int?              @map("cloture_par")
+  creeParId    Int               @map("cree_par")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  cloturePar   Utilisateur?      @relation("ExerciceCloturePar", fields: [clotureParId], references: [id])
+  creePar      Utilisateur       @relation("ExerciceCreePar", fields: [creeParId], references: [id])
+  mouvements   CreditMouvement[]
+
+  @@map("exercices")
+}
+
+/// Crédit d'un exercice, pour toute la Cour : somme de mouvements jamais modifiés (ouverture, augmentation, diminution).
+model CreditMouvement {
+  id        Int         @id @default(autoincrement())
+  annee     Int         @db.SmallInt
+  zone      Zone
+  /// Négatif pour une diminution
+  montant   Decimal     @db.Decimal(14, 2)
+  motif     String      @db.VarChar(255)
+  creeParId Int         @map("cree_par")
+  createdAt DateTime    @default(now()) @map("created_at")
+  exercice  Exercice    @relation(fields: [annee], references: [annee])
+  creePar   Utilisateur @relation(fields: [creeParId], references: [id])
+
+  @@index([annee, zone])
+  @@map("credits_mouvements")
 }
 
 // ───────────────────── Sessions ─────────────────────

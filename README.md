@@ -67,6 +67,9 @@ Fichiers dans `frontend/public/`, tirés du logo publié sur courdescomptes.ma (
 - Pour corriger un ordre enregistré : suppression avec motif, puis nouvel ordre. Un ordre réglé ne se supprime pas.
 - Deux numéros : affichage `42/2026-CRC-CASA` (repart à 1 par juridiction et par année) et traçabilité `OM-2026-000123` (unique).
 - Un agent ne peut pas avoir deux ordres enregistrés qui se chevauchent (anti double paiement).
+- « Fait à … » de l'ordre de mission : ville du compte qui crée l'ordre (agent lié au compte, sinon juridiction du compte, sinon siège), copiée dans l'ordre.
+- Crédits annuels (`backend/src/credits/`) : un crédit intérieur et un crédit étranger par année, pour toute la Cour. L'année est celle de la date de l'ordre. L'enregistrement est refusé au-delà du disponible (crédit − engagé − réglé) ; un brouillon ne consomme rien, une suppression libère le montant.
+- Sans exercice ouvert, rien n'est limité ; à partir du premier exercice ouvert, chaque année doit avoir ses crédits. Clôture : plus aucun nouvel ordre à cette année, solde non reporté. **À décider avec la Cour :** les ordres non réglés à la clôture (aujourd'hui : circuit inchangé).
 - Les dates/heures sont des heures marocaines « murales », saisies au pas de 15 minutes.
 
 ## Dépendances : alertes connues et acceptées

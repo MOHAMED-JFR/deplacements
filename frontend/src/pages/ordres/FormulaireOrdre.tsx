@@ -18,6 +18,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ErreurApi } from '../../api';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
+import { CLE_CREDITS, useDisponible } from '../../credits';
 import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dirhams, libelleBareme } from '../../format';
 import { useDiffere } from '../../hooks';
@@ -218,6 +219,17 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
   });
   const calcul = simulation.data && !simulation.isError ? simulation.data : null;
 
+  // ── Crédit annuel (année de la date de l'ordre) : le serveur refuse l'enregistrement au-delà ──
+  const anneeOrdre = Number(dateOrdre.slice(0, 4));
+  const { data: credit } = useDisponible(anneeOrdre, zone);
+  const nomCredit = `indemnités ${zone === 'interieur' ? 'intérieures' : 'étrangères'} ${anneeOrdre}`;
+  const manque = credit?.etat === 'ouvert' && calcul ? Number(calcul.totalNet) - Number(credit.disponible) : 0;
+  const blocageCredit = !credit ? null
+    : credit.etat === 'cloture' ? `L’exercice ${anneeOrdre} est clôturé : aucun ordre ne peut plus y être créé.`
+    : credit.etat === 'non_ouvert' ? `Aucun crédit n’est ouvert pour l’exercice ${anneeOrdre}. L’ordre peut seulement être enregistré comme brouillon.`
+    : manque > 0 ? `Crédit insuffisant (${nomCredit}) : il reste ${dirhams(credit.disponible!)} DH, il manque ${dirhams(manque.toFixed(2))} DH. L’ordre peut seulement être enregistré comme brouillon.`
+    : null;
+
   const enregistrement = useMutation({
     mutationFn: (definitif: boolean) => {
       const corps = {
@@ -242,6 +254,7 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
     },
     onSuccess: (o, definitif) => {
       client.invalidateQueries({ queryKey: ['ordres'] });
+      client.invalidateQueries({ queryKey: [CLE_CREDITS] });
       client.setQueryData(['ordre', o.uid], o);
       notifier('succes', definitif ? `Ordre n° ${o.numero} enregistré et verrouillé.` : 'Brouillon enregistré.');
       setConfirmation(null);
@@ -262,6 +275,7 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
     if (zone === 'etranger' && !pays.trim()) return setErreur('Indiquez le pays de destination.');
     if (!form.reportValidity()) return;
     if (simulation.isError) return setErreur(simulation.error.message);
+    if (blocageCredit && (definitif || credit?.etat === 'cloture')) return setErreur(blocageCredit);
     setConfirmation(definitif ? 'definitif' : 'brouillon');
   }
 
@@ -475,6 +489,11 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
                     <div>Frais annexes : <strong>{dirhams(calcul.totalAnnexes)} DH</strong></div>
                   </dl>
                 </div>
+              )}
+              {blocageCredit ? (
+                <p role="status" className="mt-3 flex items-start gap-2 rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {blocageCredit}</p>
+              ) : credit?.etat === 'ouvert' && (
+                <p className="mt-3 text-sm text-cdc-100">Crédit disponible ({nomCredit}) : <strong className="text-white">{dirhams(credit.disponible!)} DH</strong></p>
               )}
             </section>
           </div>
