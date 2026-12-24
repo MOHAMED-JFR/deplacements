@@ -293,6 +293,52 @@ describe('Ordres de mission : cycle complet', () => {
     await sessions.regisseur.post(`/api/ordres-mission/${uid}/regler`).set(H).expect(409); // déjà réglé
   });
 
+  it('en lot : vise et règle plusieurs ordres ; un ordre refusé n’empêche pas les autres', async () => {
+    const lot = (s: typeof sessions.admin, action: string, uids: unknown) => s.post(`/api/ordres-mission/lot/${action}`).set(H).send({ uids });
+    const creer = async (agent: number, jour: string, chemin = '/enregistrer') => (await sessions.respAdmin.post(`/api/ordres-mission${chemin}`).set(H)
+      .send({ ...ordre(agent, [{ departLe: `2024-05-${jour}T05:00`, retourLe: `2024-05-${jour}T21:00` }]), dateOrdre: '2024-05-01' }).expect(201)).body;
+    const [a, b, c] = [await creer(ids.agentA, '06'), await creer(ids.autreA, '06'), await creer(ids.agentB, '06')];
+    const brouillon = await creer(ids.agentA, '07', '');
+    const inconnu = 'z'.repeat(26);
+    const cles = (l: { uid: string }[]) => l.map((x) => x.uid);
+
+    // Droits, comme pour une action individuelle
+    await lot(sessions.respA, 'viser', [a.uid]).expect(403);
+    await lot(sessions.respAdmin, 'regler', [a.uid]).expect(403);
+    // Sélection vide, en double, trop longue ou mal formée
+    for (const uids of [[], [a.uid, a.uid], Array.from({ length: 101 }, (_, i) => String(i).padStart(26, '0')), ['1'], 'x']) await lot(sessions.respAdmin, 'viser', uids).expect(400);
+
+    // Entre-temps, quelqu'un a déjà visé c
+    await sessions.regisseur.post(`/api/ordres-mission/${c.uid}/viser`).set(H).expect(200);
+    const v = (await lot(sessions.respAdmin, 'viser', [a.uid, c.uid, brouillon.uid, inconnu, b.uid]).expect(200)).body;
+    expect(cles(v.faits)).toEqual([a.uid, b.uid]);
+    expect(cles(v.refuses)).toEqual([c.uid, brouillon.uid, inconnu]);
+    expect(v.refuses[0]).toMatchObject({ numero: c.numero, raison: expect.stringContaining('doit d\'abord être enregistré') });
+    expect(v.refuses[2]).toMatchObject({ numero: null, raison: 'Ordre de mission introuvable.' });
+    expect((await prisma.ordreMission.findUniqueOrThrow({ where: { uid: brouillon.uid } })).statut).toBe('brouillon');
+
+    const r = (await lot(sessions.regisseur, 'regler', [a.uid, b.uid, c.uid]).expect(200)).body;
+    expect(r.refuses).toEqual([]);
+    for (const o of [a, b, c]) {
+      expect((await sessions.admin.get(`/api/ordres-mission/${o.uid}`).expect(200)).body.statut).toBe('regle');
+      // Une ligne de journal par ordre et par action
+      for (const action of ['om.viser', 'om.regler']) expect(await prisma.journalAudit.count({ where: { action, entiteId: o.id } })).toBe(1);
+    }
+  });
+
+  it('en lot : un ordre hors du périmètre du compte est introuvable', async () => {
+    const o = (await sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H)
+      .send({ ...ordre(ids.agentB, [{ departLe: '2024-05-08T05:00', retourLe: '2024-05-08T21:00' }]), dateOrdre: '2024-05-01' }).expect(201)).body;
+    // Responsable de la juridiction A à qui l'administrateur a donné le droit de viser
+    const compte = await prisma.utilisateur.findUniqueOrThrow({ where: { identifiant: `resp.a.${RUN}` } });
+    const viser = await prisma.permission.findUniqueOrThrow({ where: { code: 'ordres.viser' } });
+    const droit = { utilisateurId: compte.id, permissionId: viser.id };
+    await prisma.utilisateurPermission.create({ data: droit });
+    const r = (await sessions.respA.post('/api/ordres-mission/lot/viser').set(H).send({ uids: [o.uid] }).expect(200)).body;
+    expect(r).toEqual({ faits: [], refuses: [{ uid: o.uid, numero: null, raison: 'Ordre de mission introuvable.' }] });
+    await prisma.utilisateurPermission.delete({ where: { utilisateurId_permissionId: droit } });
+  });
+
   it('suppression : motif obligatoire, interdite si réglé, tracée dans le journal', async () => {
     await sessions.respAdmin.delete(`/api/ordres-mission/${uid}`).set(H).send({ motif: 'Erreur de saisie' }).expect(403);
 
@@ -488,7 +534,7 @@ describe('Situation des déplacements', () => {
   });
 
   it('filtre par statut et par trimestre', async () => {
-    const regle = await sessions.respAdmin.get(`/api/situation?juridictionId=${ids.a}&statut=regle`).expect(200);
+    const regle = await sessions.respAdmin.get(`/api/situation?annee=2026&juridictionId=${ids.a}&statut=regle`).expect(200);
     expect(regle.body.resume.nbMissions).toBe(1);
     const t3 = await sessions.respAdmin.get(`/api/situation?annee=2026&trimestre=3&juridictionId=${ids.a}`).expect(200);
     expect(t3.body.resume.nbMissions).toBe(0);

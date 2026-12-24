@@ -2,7 +2,9 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import type { Request } from 'express';
@@ -42,6 +44,8 @@ type OrdreComplet = Prisma.OrdreMissionGetPayload<{ include: typeof INCLUSION }>
 
 @Injectable()
 export class OrdresService {
+  private readonly logger = new Logger(OrdresService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -322,6 +326,31 @@ export class OrdresService {
   /** Réservé au régisseur (permission ordres.regler). */
   async regler(u: UtilisateurConnecte, uid: string, req: Request) {
     return this.changerStatut(u, uid, 'vise', 'regle', { regleParId: u.id, regleLe: new Date() }, 'om.regler', req);
+  }
+
+  /**
+   * Vise ou règle plusieurs ordres, l'un après l'autre, avec exactement les contrôles et la trace d'une action individuelle.
+   * Un ordre refusé (déjà traité par quelqu'un d'autre, hors périmètre…) n'empêche pas les autres : il est signalé avec sa raison.
+   */
+  async traiterLot(u: UtilisateurConnecte, uids: string[], geste: 'viser' | 'regler', req: Request) {
+    const numeros = new Map(
+      (await this.prisma.ordreMission.findMany({ where: { uid: { in: uids }, ...this.perimetre(u) }, select: { uid: true, numero: true } }))
+        .map((o) => [o.uid, o.numero]),
+    );
+    const faits: { uid: string; numero: string | null }[] = [];
+    const refuses: { uid: string; numero: string | null; raison: string }[] = [];
+    for (const uid of uids) {
+      const numero = numeros.get(uid) ?? null;
+      try {
+        await this[geste](u, uid, req);
+        faits.push({ uid, numero });
+      } catch (e) {
+        // Erreur imprévue : détail dans les journaux du serveur seulement, les autres ordres continuent
+        if (!(e instanceof HttpException)) this.logger.error(`Lot « ${geste} », ordre ${uid}`, e as Error);
+        refuses.push({ uid, numero, raison: e instanceof HttpException ? e.message : 'Erreur inattendue. Réessayez.' });
+      }
+    }
+    return { faits, refuses };
   }
 
   private async changerStatut(

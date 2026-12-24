@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Req }
 import type { Request } from 'express';
 import { Permission, Utilisateur } from '../auth/decorateurs.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
-import { ImpressionDto, ListeOrdresDto, OrdreDto, SimulationDto, SuppressionDto } from './ordre.dto.js';
+import { ImpressionDto, ListeOrdresDto, LotDto, OrdreDto, SimulationDto, SuppressionDto } from './ordre.dto.js';
 import { OrdresService } from './ordres.service.js';
 import { UidPipe } from './uid.pipe.js';
 
@@ -29,6 +29,21 @@ export class OrdresController {
   @Permission('ordres.voir')
   enAttente(@Utilisateur() u: UtilisateurConnecte) {
     return this.service.enAttente(u);
+  }
+
+  /** Vise plusieurs ordres en une fois ; chaque ordre refusé est signalé avec sa raison */
+  @Post('lot/viser')
+  @HttpCode(200)
+  @Permission('ordres.viser')
+  viserLot(@Utilisateur() u: UtilisateurConnecte, @Body() dto: LotDto, @Req() req: Request) {
+    return this.service.traiterLot(u, dto.uids, 'viser', req);
+  }
+
+  @Post('lot/regler')
+  @HttpCode(200)
+  @Permission('ordres.regler')
+  reglerLot(@Utilisateur() u: UtilisateurConnecte, @Body() dto: LotDto, @Req() req: Request) {
+    return this.service.traiterLot(u, dto.uids, 'regler', req);
   }
 
   @Get(':uid')

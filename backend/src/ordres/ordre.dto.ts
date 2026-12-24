@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsIn,
   IsInt,
@@ -129,6 +130,16 @@ export class SuppressionDto {
   @IsString({ message: 'Le motif est obligatoire.' })
   @Length(5, 500, { message: 'Le motif doit contenir entre 5 et 500 caractères.' })
   motif: string;
+}
+
+/** Ordres à viser ou à régler en une fois */
+export class LotDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Sélectionnez au moins un ordre.' })
+  @ArrayMaxSize(100, { message: '100 ordres au maximum à la fois.' })
+  @ArrayUnique()
+  @Matches(/^[0-9a-z]{26}$/, { each: true, message: 'Ordre invalide dans la sélection.' })
+  uids: string[];
 }
 
 export const DOCUMENTS = ['ordre_mission', 'etat_sommes_dues'] as const;

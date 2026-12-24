@@ -66,6 +66,7 @@ Fichiers dans `frontend/public/`, tirés du logo publié sur courdescomptes.ma (
 - Cycle d'un ordre : brouillon → enregistré (verrouillé, numéroté) → visé → réglé (par le régisseur).
 - Pour corriger un ordre enregistré : suppression avec motif, puis nouvel ordre. Un ordre réglé ne se supprime pas.
 - Deux numéros : affichage `42/2026-CRC-CASA` (repart à 1 par juridiction et par année) et traçabilité `OM-2026-000123` (unique).
+- Viser ou régler en lot (liste des ordres) : 100 ordres au maximum, traités un par un avec les mêmes contrôles et une ligne de journal chacun ; un ordre refusé n'empêche pas les autres.
 - Un agent ne peut pas avoir deux ordres enregistrés qui se chevauchent (anti double paiement).
 - « Fait à … » de l'ordre de mission : ville du compte qui crée l'ordre (agent lié au compte, sinon juridiction du compte, sinon siège), copiée dans l'ordre.
 - Crédits annuels (`backend/src/credits/`) : un crédit intérieur et un crédit étranger par année, pour toute la Cour. L'année est celle de la date de l'ordre. L'enregistrement est refusé au-delà du disponible (crédit − engagé − réglé) ; un brouillon ne consomme rien, une suppression libère le montant.

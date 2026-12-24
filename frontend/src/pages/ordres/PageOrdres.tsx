@@ -24,6 +24,7 @@ import { aujourdhui, dateFr, dirhams } from '../../format';
 import { useDiffere } from '../../hooks';
 import { useReferentiels } from '../../referentiels';
 import { LIBELLE_REGLEMENT, LIBELLE_TRANSPORT, type OrdreMission, type PageOrdres as PageResultat, type StatutOrdre, type Zone } from '../../types';
+import ActionsGroupees, { ACTIONS_LOT } from './ActionsGroupees';
 import { FILES_ATTENTE, useEnAttente } from './enAttente';
 import FormulaireOrdre from './FormulaireOrdre';
 import { urlPdfOrdre } from './impression/PageImpression';
@@ -65,6 +66,22 @@ export default function PageOrdres() {
     queryFn: () => api.get<PageResultat>(`/ordres-mission?${params}`),
     placeholderData: keepPreviousData,
   });
+
+  // Sélection pour viser ou régler plusieurs ordres : seulement ceux sur lesquels l'utilisateur peut agir.
+  // Conservée d'une page à l'autre, vidée quand les filtres changent.
+  const [selection, setSelection] = useState<Map<string, OrdreMission>>(new Map());
+  useEffect(() => setSelection(new Map()), [q, zone, statut, juridictionId, du, au]);
+  const actionsPermises = Object.values(ACTIONS_LOT).filter((a) => peut(a.permission));
+  const selectionnable = (o: OrdreMission) => actionsPermises.some((a) => a.statut === o.statut);
+  const cochables = (data?.elements ?? []).filter(selectionnable);
+  const nbCoches = cochables.filter((o) => selection.has(o.uid)).length;
+  const toutCoche = cochables.length > 0 && nbCoches === cochables.length;
+  const cocher = (ordres: OrdreMission[], oui: boolean) =>
+    setSelection((s) => {
+      const n = new Map(s);
+      for (const o of ordres) if (oui) n.set(o.uid, o); else n.delete(o.uid);
+      return n;
+    });
 
   const nbPages = data ? Math.max(1, Math.ceil(data.total / data.taille)) : 1;
   const filtresActifs = Boolean(recherche || zone || statut || juridictionId || du || au);
@@ -211,6 +228,16 @@ export default function PageOrdres() {
             <table className="w-full min-w-[960px] text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
                 <tr>
+                  {actionsPermises.length > 0 && (
+                    <th className="w-10 pl-3">
+                      <label className="flex cursor-pointer justify-center p-2" title="Tout sélectionner sur cette page">
+                        <input type="checkbox" className="h-4 w-4 accent-cdc-700" aria-label="Sélectionner tous les ordres à traiter de cette page"
+                          disabled={cochables.length === 0} checked={toutCoche}
+                          ref={(x) => { if (x) x.indeterminate = nbCoches > 0 && !toutCoche; }}
+                          onChange={(e) => cocher(cochables, e.target.checked)} />
+                      </label>
+                    </th>
+                  )}
                   <EnTeteTri cle="numero" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-3">N° ordre / statut</EnTeteTri>
                   <EnTeteTri cle="agent" tri={tri} onTri={basculer} className="px-4 py-3">Missionnaire / PPR</EnTeteTri>
                   <EnTeteTri cle="date" tri={tri} onTri={basculer} premierSens="desc" className="px-4 py-3">Itinéraire & dates</EnTeteTri>
@@ -221,7 +248,8 @@ export default function PageOrdres() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.elements.map((o) => (
-                  <Ligne key={o.uid} o={o} peutImprimer={peut('ordres.imprimer')} onOuvrir={() => navigate(`/ordres/${o.uid}`)} />
+                  <Ligne key={o.uid} o={o} peutImprimer={peut('ordres.imprimer')} onOuvrir={() => navigate(`/ordres/${o.uid}`)}
+                    selection={actionsPermises.length === 0 ? undefined : { possible: selectionnable(o), coche: selection.has(o.uid), onChange: (oui) => cocher([o], oui) }} />
                 ))}
               </tbody>
             </table>
@@ -247,6 +275,12 @@ export default function PageOrdres() {
         </div>
       )}
 
+      <ActionsGroupees
+        selection={[...selection.values()]}
+        onVider={() => setSelection(new Map())}
+        onTermine={() => { setSelection(new Map()); setPage(1); }}
+      />
+
       {referentiels && formulaireOuvert && (
         <FormulaireOrdre
           referentiels={referentiels}
@@ -259,7 +293,11 @@ export default function PageOrdres() {
   );
 }
 
-function Ligne({ o, onOuvrir, peutImprimer }: { o: OrdreMission; onOuvrir: () => void; peutImprimer: boolean }) {
+function Ligne({ o, onOuvrir, peutImprimer, selection }: {
+  o: OrdreMission; onOuvrir: () => void; peutImprimer: boolean;
+  /** Absent : l'utilisateur ne vise ni ne règle, pas de colonne de sélection */
+  selection?: { possible: boolean; coche: boolean; onChange: (oui: boolean) => void };
+}) {
   const premier = o.deplacements[0];
   const dernier = o.deplacements[o.deplacements.length - 1];
   const parTaux = premier?.modeCalcul === 'par_taux';
@@ -268,7 +306,17 @@ function Ligne({ o, onOuvrir, peutImprimer }: { o: OrdreMission; onOuvrir: () =>
   const destinations = [...new Set(o.deplacements.map((d) => d.destination))].join(' → ');
 
   return (
-    <tr className="cursor-pointer align-top hover:bg-slate-50" onClick={onOuvrir}>
+    <tr className={`cursor-pointer align-top ${selection?.coche ? 'bg-cdc-50 hover:bg-cdc-100/60' : 'hover:bg-slate-50'}`} onClick={onOuvrir}>
+      {selection && (
+        <td className="w-10 pt-1.5 pl-3" onClick={(e) => e.stopPropagation()}>
+          {selection.possible && (
+            <label className="flex cursor-pointer justify-center p-2">
+              <input type="checkbox" className="h-4 w-4 accent-cdc-700" aria-label={`Sélectionner l’ordre ${o.numero}`}
+                checked={selection.coche} onChange={(e) => selection.onChange(e.target.checked)} />
+            </label>
+          )}
+        </td>
+      )}
       <td className="px-4 py-3">
         {/* Le numéro est un vrai lien : ouvrir l'ordre au clavier (Tab + Entrée) ou dans un nouvel onglet */}
         <Link to={`/ordres/${o.uid}`} onClick={(e) => e.stopPropagation()} className="font-mono font-bold text-slate-900 hover:text-cdc-700 hover:underline">
