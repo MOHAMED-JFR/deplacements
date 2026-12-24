@@ -294,6 +294,8 @@ model OrdreMission {
   /// Chambre / section de l'agent au moment de la mission (copie)
   serviceId          Int?           @map("service_id")
   dateOrdre          DateTime       @map("date_ordre") @db.Date
+  /// « Fait à … » : ville du compte qui a créé l'ordre (copie ; agent lié, sinon juridiction du compte, sinon siège)
+  lieuEmission       String?        @map("lieu_emission") @db.VarChar(120)
   zone               Zone
   /// Pays de destination (mission à l'étranger), saisi librement
   paysDestination    String?        @map("pays_destination") @db.VarChar(100)

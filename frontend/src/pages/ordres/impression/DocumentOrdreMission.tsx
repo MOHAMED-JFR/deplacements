@@ -70,7 +70,7 @@ export default function DocumentOrdreMission({ o, imprimePar }: { o: OrdreMissio
 
       <div className="mb-6 grid grid-cols-2 gap-8">
         <div className="text-[12px] text-slate-700">
-          <p>Fait à <strong>{o.juridiction.ville}</strong>, le <strong>{dateFr(o.dateOrdre)}</strong></p>
+          <p>Fait à <strong>{o.lieuEmission}</strong>, le <strong>{dateFr(o.dateOrdre)}</strong></p>
         </div>
         <CadreSignature titre="L’Ordonnateur" sousTitre="Signature et cachet" />
       </div>

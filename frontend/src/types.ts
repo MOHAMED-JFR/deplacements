@@ -105,6 +105,8 @@ export interface OrdreMission {
   statut: StatutOrdre;
   zone: Zone;
   dateOrdre: string;
+  /** « Fait à … » : ville du compte qui a créé l'ordre */
+  lieuEmission: string;
   objet: string;
   modeReglement: ModeReglement;
   totalSejour: string;

@@ -191,6 +191,29 @@ describe('Ordres de mission : cycle complet', () => {
     expect(r.body.numeroTracabilite).toMatch(/^OM-2026-\d{6}$/);
   });
 
+  it('« Fait à » : ville du compte qui crée l’ordre, jamais celle de l’agent en mission, et figée dans l’ordre', async () => {
+    const compte = { identifiant: `resp.admin.${RUN}` };
+    const creer = async (agent: number, jour: string) => (await sessions.respAdmin.post('/api/ordres-mission').set(H)
+      .send({ ...ordre(agent, [{ departLe: `2024-03-${jour}T05:00`, retourLe: `2024-03-${jour}T21:00` }]), dateOrdre: '2024-03-01' }).expect(201)).body;
+
+    // Compte ouvert à toutes les juridictions, sans agent lié : le siège (Rabat), même pour un agent de Casablanca
+    expect((await creer(ids.agentA, '04')).lieuEmission).toBe('Rabat');
+    // Sans agent lié : ville de la juridiction du compte (A, Casablanca), même pour un agent de Rabat
+    await prisma.utilisateur.update({ where: compte, data: { juridictionId: ids.a } });
+    const parJuridiction = await creer(ids.agentB, '05');
+    expect(parJuridiction.lieuEmission).toBe('Casablanca');
+    // Avec un agent lié : la ville de cet agent (résidence, sinon ville de sa juridiction)
+    await prisma.utilisateur.update({ where: compte, data: { fonctionnaireId: ids.agentB } });
+    expect((await creer(ids.agentA, '06')).lieuEmission).toBe('Rabat');
+    await prisma.fonctionnaire.update({ where: { id: ids.agentB }, data: { residence: 'Fès' } });
+    expect((await creer(ids.agentA, '07')).lieuEmission).toBe('Fès');
+    // Un ordre déjà créé garde sa ville
+    expect((await sessions.admin.get(`/api/ordres-mission/${parJuridiction.uid}`).expect(200)).body.lieuEmission).toBe('Casablanca');
+
+    await prisma.fonctionnaire.update({ where: { id: ids.agentB }, data: { residence: null } });
+    await prisma.utilisateur.update({ where: compte, data: { juridictionId: null, fonctionnaireId: null } });
+  });
+
   it('refuse toute modification après enregistrement', async () => {
     await sessions.respAdmin.put(`/api/ordres-mission/${uid}`).set(H)
       .send(ordre(ids.agentA, [{ departLe: '2026-04-11T05:00', retourLe: '2026-04-11T22:00' }])).expect(409);

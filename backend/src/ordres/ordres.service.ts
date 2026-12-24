@@ -188,6 +188,7 @@ export class OrdresService {
     const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
     const calcul = this.calculer(dto.zone, bareme, dto.etapes);
     this.verifierPays(dto);
+    const lieuEmission = await this.villeDuCompte(u.id);
 
     const uid = await this.prisma.$transaction(async (tx) => {
       const o = await tx.ordreMission.create({
@@ -203,6 +204,7 @@ export class OrdresService {
           objet: dto.objet,
           modeReglement: dto.modeReglement,
           creeParId: u.id,
+          lieuEmission,
           uid: nouvelUid(),
           ...this.totaux(calcul),
           deplacements: { create: this.etapesVersBase(dto, calcul) },
@@ -447,6 +449,23 @@ export class OrdresService {
     }
   }
 
+  /**
+   * Ville de « Fait à … » : celle du compte qui crée l'ordre, jamais celle de l'agent en mission.
+   * Agent lié au compte, sinon juridiction du compte, sinon siège (compte ouvert à toutes les juridictions).
+   */
+  private async villeDuCompte(id: number): Promise<string | null> {
+    const c = await this.prisma.utilisateur.findUniqueOrThrow({
+      where: { id },
+      select: {
+        juridiction: { select: { ville: true } },
+        fonctionnaire: { select: { residence: true, juridiction: { select: { ville: true } } } },
+      },
+    });
+    const ville = c.fonctionnaire?.residence ?? c.fonctionnaire?.juridiction.ville ?? c.juridiction?.ville;
+    if (ville) return ville;
+    return (await this.prisma.juridiction.findFirst({ where: { type: 'siege' }, orderBy: { id: 'asc' }, select: { ville: true } }))?.ville ?? null;
+  }
+
   private totaux(c: ResultatOrdre) {
     return { totalSejour: c.totalSejour, totalAnnexes: c.totalAnnexes, totalTransport: '0', totalNet: c.totalNet };
   }
@@ -488,6 +507,7 @@ export class OrdresService {
       statut: o.statut,
       zone: o.zone,
       dateOrdre: o.dateOrdre.toISOString().slice(0, 10),
+      lieuEmission: o.lieuEmission ?? o.juridiction.ville,
       objet: o.objet,
       modeReglement: o.modeReglement,
       totalSejour: o.totalSejour.toFixed(2),
