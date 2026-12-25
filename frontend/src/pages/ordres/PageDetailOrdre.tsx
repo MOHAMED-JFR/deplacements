@@ -16,6 +16,7 @@ import { api, ErreurApi } from '../../api';
 import { useAuth } from '../../auth';
 import BadgeStatut from '../../composants/BadgeStatut';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
+import { CLE_CREDITS } from '../../credits';
 import { useNotifier } from '../../composants/Notifications';
 import { dateFr, dirhams, formaterRib, horodatageFr, itineraire } from '../../format';
 import { useReferentiels } from '../../referentiels';
@@ -34,7 +35,7 @@ const CONFIRMATIONS: Record<Action, { titre: string; message: string; bouton: st
   viser: { titre: 'Viser cet ordre de mission ?', message: 'Le visa sera enregistré à votre nom avec la date et l’heure.', bouton: 'Viser' },
   regler: {
     titre: 'Valider le règlement ?',
-    message: 'L’ordre sera marqué comme réglé (payé). Il ne pourra plus être supprimé.',
+    message: 'L’ordre sera marqué comme réglé (payé). Seul l’administrateur national pourra encore le supprimer.',
     bouton: 'Marquer réglé',
   },
   supprimer: {
@@ -72,13 +73,14 @@ function Bouton({ icone: Icone, children, onClick, classe }: { icone: LucideIcon
 
 export default function PageDetailOrdre() {
   const { uid = '' } = useParams();
-  const { peut } = useAuth();
+  const { peut, utilisateur } = useAuth();
   const navigate = useNavigate();
   const notifier = useNotifier();
   const client = useQueryClient();
   const { data: referentiels } = useReferentiels();
   const [action, setAction] = useState<Action | null>(null);
   const [modification, setModification] = useState(false);
+  const [erreurSuppression, setErreurSuppression] = useState<string | null>(null);
 
   const { data: o, isPending, isError, error } = useQuery({
     queryKey: ['ordre', uid],
@@ -87,12 +89,14 @@ export default function PageDetailOrdre() {
   });
 
   const execution = useMutation({
-    mutationFn: async ({ a, motif }: { a: Action; motif?: string }) => {
+    mutationFn: async ({ a, motif, motDePasse }: { a: Action; motif?: string; motDePasse?: string }) => {
+      if (motDePasse !== undefined) return api.post<void>(`/ordres-mission/${uid}/suppression-regle`, { motif, motDePasse });
       if (a === 'supprimer') return api.delete<void>(`/ordres-mission/${uid}`, { motif });
       return api.post<OrdreMission>(`/ordres-mission/${uid}/${a}`);
     },
     onSuccess: (resultat, { a }) => {
       client.invalidateQueries({ queryKey: ['ordres'] });
+      client.invalidateQueries({ queryKey: [CLE_CREDITS] });
       setAction(null);
       if (a === 'supprimer') {
         notifier('succes', 'Ordre de mission supprimé.');
@@ -103,7 +107,9 @@ export default function PageDetailOrdre() {
       const messages = { enregistrer: `Ordre n° ${(resultat as OrdreMission).numero} enregistré et verrouillé.`, viser: 'Ordre visé.', regler: 'Règlement validé.' };
       notifier('succes', messages[a]);
     },
-    onError: (e: Error) => {
+    onError: (e: Error, { motDePasse }) => {
+      // Mot de passe incorrect : la boîte reste ouverte, avec le motif déjà saisi
+      if (motDePasse !== undefined) return setErreurSuppression(e.message);
       notifier('erreur', e.message);
       setAction(null);
     },
@@ -121,6 +127,7 @@ export default function PageDetailOrdre() {
 
   const parTaux = o.deplacements[0]?.modeCalcul === 'par_taux';
   const h = o.historique;
+  const suppressionRegle = action === 'supprimer' && o.statut === 'regle';
 
   return (
     <div className="space-y-5">
@@ -151,8 +158,9 @@ export default function PageDetailOrdre() {
           {o.statut === 'vise' && peut('ordres.regler') && (
             <Bouton icone={BadgeCheck} onClick={() => setAction('regler')} classe="bg-cdc-700 text-white hover:bg-cdc-800">Marquer réglé</Bouton>
           )}
-          {o.statut !== 'regle' && peut('ordres.supprimer') && (
-            <Bouton icone={Trash2} onClick={() => setAction('supprimer')} classe="border border-red-200 text-red-600 hover:bg-red-50">Supprimer</Bouton>
+          {/* Un ordre réglé : administrateur national seulement, avec son mot de passe */}
+          {peut('ordres.supprimer') && (o.statut !== 'regle' || utilisateur?.role === 'admin') && (
+            <Bouton icone={Trash2} onClick={() => { setErreurSuppression(null); setAction('supprimer'); }} classe="border border-red-200 text-red-600 hover:bg-red-50">Supprimer</Bouton>
           )}
         </div>
       </section>
@@ -261,15 +269,18 @@ export default function PageDetailOrdre() {
           ouvert
           danger={action === 'supprimer'}
           demanderMotif={action === 'supprimer'}
-          titre={CONFIRMATIONS[action].titre}
+          demanderMotDePasse={suppressionRegle}
+          erreur={suppressionRegle ? erreurSuppression : null}
+          titre={suppressionRegle ? 'Supprimer un ordre déjà réglé ?' : CONFIRMATIONS[action].titre}
           message={
             <>
               <strong>{o.numero ?? 'Brouillon'}</strong> — {o.fonctionnaire.nom} {o.fonctionnaire.prenom} — {dirhams(o.totalNet)} DH
               <span className="mt-2 block">{CONFIRMATIONS[action].message}</span>
+              {suppressionRegle && <span className="mt-2 block font-medium text-red-700">Cet agent a déjà été payé. Le montant sera rendu au crédit de l’année {o.annee} : vérifiez ce que devient la somme versée.</span>}
             </>
           }
           libelleConfirmer={CONFIRMATIONS[action].bouton}
-          onConfirmer={(motif) => execution.mutateAsync({ a: action, motif }).then(() => undefined, () => undefined)}
+          onConfirmer={(motif, motDePasse) => execution.mutateAsync({ a: action, motif, motDePasse }).then(() => undefined, () => undefined)}
           onAnnuler={() => setAction(null)}
         />
       )}

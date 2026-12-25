@@ -1,8 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Req } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Permission, Utilisateur } from '../auth/decorateurs.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
-import { ImpressionDto, ListeOrdresDto, LotDto, OrdreDto, SimulationDto, SuppressionDto } from './ordre.dto.js';
+import { ImpressionDto, ListeOrdresDto, LotDto, OrdreDto, SimulationDto, SuppressionDto, SuppressionRegleDto } from './ordre.dto.js';
 import { OrdresService } from './ordres.service.js';
 import { UidPipe } from './uid.pipe.js';
 
@@ -122,6 +123,20 @@ export class OrdresController {
     @Req() req: Request,
   ) {
     return this.service.journaliserImpression(u, uid, dto.document, req);
+  }
+
+  /** Ordre réglé : administrateur national seulement, avec son mot de passe (essais limités, comme la connexion) */
+  @Post(':uid/suppression-regle')
+  @HttpCode(204)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Permission('ordres.supprimer')
+  supprimerRegle(
+    @Utilisateur() u: UtilisateurConnecte,
+    @Param('uid', UidPipe) uid: string,
+    @Body() dto: SuppressionRegleDto,
+    @Req() req: Request,
+  ) {
+    return this.service.supprimerRegle(u, uid, dto.motif, dto.motDePasse, req);
   }
 
   @Delete(':uid')

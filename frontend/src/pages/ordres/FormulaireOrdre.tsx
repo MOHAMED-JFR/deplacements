@@ -20,7 +20,7 @@ import { api, ErreurApi } from '../../api';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
 import { CLE_CREDITS, useDisponible } from '../../credits';
 import { useNotifier } from '../../composants/Notifications';
-import { aujourdhui, dirhams, libelleBareme } from '../../format';
+import { aujourdhui, dateFr, dirhams, libelleBareme } from '../../format';
 import { useDiffere } from '../../hooks';
 import {
   LIBELLE_REGLEMENT,
@@ -219,6 +219,12 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
   });
   const calcul = simulation.data && !simulation.isError ? simulation.data : null;
 
+  // L'ordre est daté du jour du premier départ ou d'avant (le serveur refuse aussi)
+  const premierDepart = etapes.map((e) => e.departDate).filter(Boolean).sort()[0];
+  const erreurDate = dateOrdre && premierDepart && dateOrdre > premierDepart
+    ? `La date de l’ordre doit être le jour du départ ou avant : le premier départ est le ${dateFr(premierDepart)}.`
+    : null;
+
   // ── Crédit annuel (année de la date de l'ordre) : le serveur refuse l'enregistrement au-delà ──
   const anneeOrdre = Number(dateOrdre.slice(0, 4));
   const { data: credit } = useDisponible(anneeOrdre, zone);
@@ -273,6 +279,7 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
     setErreur(null);
     if (!agent) return setErreur('Choisissez le fonctionnaire / magistrat concerné.');
     if (zone === 'etranger' && !pays.trim()) return setErreur('Indiquez le pays de destination.');
+    if (erreurDate) return setErreur(erreurDate);
     if (!form.reportValidity()) return;
     if (simulation.isError) return setErreur(simulation.error.message);
     if (blocageCredit && (definitif || credit?.etat === 'cloture')) return setErreur(blocageCredit);
@@ -323,7 +330,9 @@ export default function FormulaireOrdre({ referentiels, ordre, onFermer, onEnreg
               </h3>
               <div className="grid gap-4 md:grid-cols-3">
                 <Libelle texte="Date de l’ordre de mission" requis>
-                  <input type="date" required className={champ} value={dateOrdre} onChange={(e) => setDateOrdre(e.target.value)} />
+                  <input type="date" required max={premierDepart} aria-invalid={erreurDate !== null} value={dateOrdre} onChange={(e) => setDateOrdre(e.target.value)}
+                    className={`${champ} ${erreurDate ? 'border-red-400! bg-red-50!' : ''}`} />
+                  {erreurDate && <span role="alert" className="mt-1 block text-xs text-red-600">{erreurDate}</span>}
                 </Libelle>
                 <div>
                   <span className="mb-1 block text-xs font-medium text-slate-600">Zone géographique</span>

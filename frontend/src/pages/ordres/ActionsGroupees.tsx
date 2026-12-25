@@ -93,7 +93,7 @@ export default function ActionsGroupees({ selection, onVider, onTermine }: { sel
                 </li>
               ))}
             </ul>
-            {action === 'regler' && <p className="mt-2 text-amber-700">À confirmer seulement si ces agents ont bien été payés : un ordre réglé ne peut plus être supprimé.</p>}
+            {action === 'regler' && <p className="mt-2 text-amber-700">À confirmer seulement si ces agents ont bien été payés : seul l’administrateur national peut supprimer un ordre réglé.</p>}
           </>
         )}
         libelleConfirmer={action ? `${ACTIONS_LOT[action].libelle} (${actifs.length})` : ''}

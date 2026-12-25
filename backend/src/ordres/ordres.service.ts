@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthService } from '../auth/auth.service.js';
 import { CreditsService, ISOLATION_CREDIT } from '../credits/credits.service.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import type { Prisma, StatutOrdre } from '../generated/prisma/client.js';
@@ -50,6 +51,7 @@ export class OrdresService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly credits: CreditsService,
+    private readonly auth: AuthService,
   ) {}
 
   // ───────────── Lecture ─────────────
@@ -194,6 +196,7 @@ export class OrdresService {
     const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
     const calcul = this.calculer(dto.zone, bareme, dto.etapes);
     this.verifierPays(dto);
+    this.verifierDateOrdre(dto.dateOrdre, dto.etapes);
     await this.credits.refuserSiCloture(Number(dto.dateOrdre.slice(0, 4)));
     const lieuEmission = await this.villeDuCompte(u.id);
 
@@ -244,6 +247,7 @@ export class OrdresService {
     const { agent, bareme } = await this.contexte(u, dto.fonctionnaireId, dto.zone, dto.etapes);
     const calcul = this.calculer(dto.zone, bareme, dto.etapes);
     this.verifierPays(dto);
+    this.verifierDateOrdre(dto.dateOrdre, dto.etapes);
     await this.credits.refuserSiCloture(Number(dto.dateOrdre.slice(0, 4)));
 
     await this.prisma.$transaction(async (tx) => {
@@ -296,6 +300,7 @@ export class OrdresService {
       retourLe: depuisBase(d.retourLe),
       montantAnnexes: d.montantAnnexes.toFixed(2),
     }));
+    this.verifierDateOrdre(o.dateOrdre.toISOString().slice(0, 10), etapes);
     const { bareme } = await this.contexte(u, o.fonctionnaireId, o.zone, etapes);
     const calcul = this.calculer(o.zone, bareme, etapes);
 
@@ -382,18 +387,39 @@ export class OrdresService {
     return this.detail(u, uid);
   }
 
-  /** Suppression logique avec motif. Un ordre réglé (payé) ne peut plus être supprimé. */
+  /** Suppression logique avec motif. Un ordre réglé (payé) ne se supprime que par supprimerRegle(). */
   async supprimer(u: UtilisateurConnecte, uid: string, motif: string, req: Request) {
     const o = await this.charger(u, uid);
     if (o.statut === 'regle') {
-      throw new ForbiddenException('Un ordre réglé ne peut pas être supprimé.');
+      throw new ForbiddenException('Un ordre réglé ne peut être supprimé que par l’administrateur national, avec son mot de passe.');
     }
-    await this.prisma.ordreMission.update({
-      where: { id: o.id },
+    await this.marquerSupprime(u, o, motif, 'om.supprimer', req);
+  }
+
+  /** Ordre réglé : réservé à l'administrateur national, qui confirme avec son mot de passe. Le montant est rendu au crédit annuel. */
+  async supprimerRegle(u: UtilisateurConnecte, uid: string, motif: string, motDePasse: string, req: Request) {
+    if (u.role !== 'admin') throw new ForbiddenException('Seul l’administrateur national peut supprimer un ordre réglé.');
+    const o = await this.charger(u, uid);
+    if (o.statut !== 'regle') throw new ConflictException('Cet ordre n’est pas réglé : utilisez la suppression habituelle.');
+    if (!(await this.auth.motDePasseCorrect(u.id, motDePasse))) {
+      await this.audit.journaliser({
+        action: 'om.suppression_refusee', utilisateurId: u.id, entite: 'ordre_mission', entiteId: o.id, details: { numero: o.numero }, req,
+      });
+      // 400 et non 401 : la session reste valable
+      throw new BadRequestException('Mot de passe incorrect.');
+    }
+    await this.marquerSupprime(u, o, motif, 'om.supprimer_regle', req);
+  }
+
+  private async marquerSupprime(u: UtilisateurConnecte, o: OrdreComplet, motif: string, action: string, req: Request) {
+    const maj = await this.prisma.ordreMission.updateMany({
+      // Statut revérifié au moment d'écrire : l'ordre a pu être réglé entre-temps
+      where: { id: o.id, statut: o.statut, deletedAt: null },
       data: { deletedAt: new Date(), supprimeParId: u.id, motifSuppression: motif },
     });
+    if (maj.count === 0) throw new ConflictException("L'ordre a été modifié entre-temps. Rechargez la page.");
     await this.audit.journaliser({
-      action: 'om.supprimer',
+      action,
       utilisateurId: u.id,
       entite: 'ordre_mission',
       entiteId: o.id,
@@ -475,6 +501,17 @@ export class OrdresService {
         enregistreLe: new Date(),
       },
     });
+  }
+
+  /** Un ordre de mission est signé au plus tard le jour du premier départ */
+  private verifierDateOrdre(dateOrdre: string, etapes: { departLe: string }[]) {
+    const premierDepart = etapes.map((e) => e.departLe.slice(0, 10)).sort()[0];
+    if (premierDepart && dateOrdre > premierDepart) {
+      const fr = (d: string) => d.split('-').reverse().join('/');
+      throw new BadRequestException(
+        `La date de l’ordre de mission (${fr(dateOrdre)}) doit être le jour du départ ou avant : le premier départ est le ${fr(premierDepart)}.`,
+      );
+    }
   }
 
   private verifierPays(dto: OrdreDto) {

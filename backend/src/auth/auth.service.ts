@@ -76,6 +76,12 @@ export class AuthService {
     return { id: u.id, versionSession: u.versionSession };
   }
 
+  /** Mot de passe redemandé à une personne déjà connectée, avant une action très sensible */
+  async motDePasseCorrect(id: number, motDePasse: string): Promise<boolean> {
+    const u = await this.prisma.utilisateur.findUniqueOrThrow({ where: { id }, select: { motDePasse: true } });
+    return argon2.verify(u.motDePasse, motDePasse);
+  }
+
   async charger(id: number): Promise<UtilisateurConnecte | null> {
     return (await this.chargerSession(id))?.utilisateur ?? null;
   }

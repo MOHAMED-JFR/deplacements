@@ -132,6 +132,13 @@ export class SuppressionDto {
   motif: string;
 }
 
+/** Suppression d'un ordre réglé : l'administrateur national confirme avec son mot de passe */
+export class SuppressionRegleDto extends SuppressionDto {
+  @IsString({ message: 'Saisissez votre mot de passe.' })
+  @Length(1, 200, { message: 'Saisissez votre mot de passe.' })
+  motDePasse: string;
+}
+
 /** Ordres à viser ou à régler en une fois */
 export class LotDto {
   @IsArray()
