@@ -53,6 +53,17 @@ export class AuthController {
     return u;
   }
 
+  /**
+   * Secondes avant la déconnexion pour inactivité, pour l'avertissement affiché avant la fin.
+   * L'écran l'appelle en arrière-plan (X-Arriere-Plan) : la consulter ne prolonge pas la session.
+   */
+  @Get('session')
+  @AutoriseAvantChangement()
+  session(@Req() req: Request) {
+    const { maxAge, originalMaxAge } = req.session.cookie;
+    return { restant: Math.max(0, Math.round((maxAge ?? 0) / 1000)), duree: Math.round((originalMaxAge ?? 0) / 1000) };
+  }
+
   /** Changement de son propre mot de passe ; les autres sessions du compte sont déconnectées. */
   @Post('mot-de-passe')
   @HttpCode(200)

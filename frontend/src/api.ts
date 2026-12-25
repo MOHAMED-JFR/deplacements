@@ -12,7 +12,7 @@ export class ErreurApi extends Error {
   }
 }
 
-async function requete<T>(methode: string, chemin: string, corps?: unknown): Promise<T> {
+async function requete<T>(methode: string, chemin: string, corps?: unknown, arrierePlan = false): Promise<T> {
   let reponse: Response;
   try {
     reponse = await fetch(`/api${chemin}`, {
@@ -20,6 +20,7 @@ async function requete<T>(methode: string, chemin: string, corps?: unknown): Pro
       credentials: 'same-origin',
       headers: {
         'X-Requested-With': 'cdc',
+        ...(arrierePlan ? { 'X-Arriere-Plan': '1' } : {}),
         ...(corps !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: corps !== undefined ? JSON.stringify(corps) : undefined,
@@ -45,6 +46,8 @@ async function requete<T>(methode: string, chemin: string, corps?: unknown): Pro
 
 export const api = {
   get: <T>(chemin: string) => requete<T>('GET', chemin),
+  /** Appel automatique (minuterie), sans action de la personne : ne prolonge pas la session */
+  getArrierePlan: <T>(chemin: string) => requete<T>('GET', chemin, undefined, true),
   post: <T>(chemin: string, corps?: unknown) => requete<T>('POST', chemin, corps ?? {}),
   put: <T>(chemin: string, corps?: unknown) => requete<T>('PUT', chemin, corps ?? {}),
   delete: <T>(chemin: string, corps?: unknown) => requete<T>('DELETE', chemin, corps),

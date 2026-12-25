@@ -3,6 +3,8 @@ import type { RequestHandler } from 'express';
 import type { PrismaService } from './prisma/prisma.service.js';
 
 export const NOM_COOKIE_SESSION = 'cdc_session';
+/** En-tête des requêtes envoyées par une minuterie de l'écran, sans action de la personne */
+export const EN_TETE_ARRIERE_PLAN = 'X-Arriere-Plan';
 
 const NETTOYAGE_MS = 15 * 60 * 1000;
 
@@ -11,13 +13,16 @@ const NETTOYAGE_MS = 15 * 60 * 1000;
  * Le navigateur ne reçoit qu'un identifiant aléatoire dans un cookie HttpOnly.
  */
 class StoreSessionsPrisma extends session.Store {
-  private readonly minuteur: NodeJS.Timeout;
+  private readonly minuteur?: NodeJS.Timeout;
 
+  /** @param prolonger faux : lire la session ne repousse pas sa fin (requêtes automatiques des écrans) */
   constructor(
     private readonly prisma: PrismaService,
     private readonly dureeMs: number,
+    private readonly prolonger = true,
   ) {
     super();
+    if (!prolonger) return;
     // Suppression régulière des sessions expirées
     this.minuteur = setInterval(() => void this.nettoyer(), NETTOYAGE_MS);
     this.minuteur.unref();
@@ -33,7 +38,10 @@ class StoreSessionsPrisma extends session.Store {
       .findUnique({ where: { sessionId: sid } })
       .then((ligne) => {
         if (!ligne?.data || ligne.expires * 1000 < Date.now()) return cb(null, null);
-        cb(null, JSON.parse(ligne.data) as session.SessionData);
+        const s = JSON.parse(ligne.data) as session.SessionData;
+        // La fin réelle est dans la colonne « expires » (seule mise à jour à chaque requête), pas dans les données
+        s.cookie.expires = new Date(ligne.expires * 1000);
+        cb(null, s);
       })
       .catch((e) => cb(e));
   }
@@ -54,6 +62,7 @@ class StoreSessionsPrisma extends session.Store {
   }
 
   override touch(sid: string, s: session.SessionData, cb?: () => void) {
+    if (!this.prolonger) return cb?.();
     this.prisma.sessionHttp
       .updateMany({ where: { sessionId: sid }, data: { expires: this.expiration(s) } })
       .then(() => cb?.())
@@ -80,13 +89,13 @@ export function creerSession(opts: {
   const dureeMs = opts.dureeMinutes * 60 * 1000;
   const store = new StoreSessionsPrisma(opts.prisma, dureeMs);
 
-  const middleware = session({
+  const reglages = (prolonger: boolean) => session({
     name: NOM_COOKIE_SESSION,
     secret: opts.secret,
-    store,
+    store: prolonger ? store : new StoreSessionsPrisma(opts.prisma, dureeMs, false),
     resave: false,
     saveUninitialized: false,
-    rolling: true, // la durée repart à chaque requête (expiration après inactivité)
+    rolling: prolonger, // la durée repart à chaque requête (expiration après inactivité)
     cookie: {
       httpOnly: true,
       sameSite: 'strict',
@@ -94,6 +103,12 @@ export function creerSession(opts: {
       maxAge: dureeMs,
     },
   });
+
+  // Une requête automatique (compteurs rafraîchis par une minuterie) n'est pas une activité de la personne :
+  // elle utilise la session sans repousser sa fin. Sans cela, une page laissée ouverte ne serait jamais déconnectée.
+  const normale = reglages(true);
+  const arrierePlan = reglages(false);
+  const middleware: RequestHandler = (req, res, next) => (req.get(EN_TETE_ARRIERE_PLAN) ? arrierePlan : normale)(req, res, next);
 
   return { middleware, fermer: async () => store.fermer() };
 }

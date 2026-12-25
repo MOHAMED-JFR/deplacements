@@ -20,12 +20,13 @@ export const FILES_ATTENTE: { cle: keyof EnAttente; statut: StatutOrdre; libelle
 /**
  * Compteurs partagés par le menu et la liste des ordres.
  * Rafraîchis après chaque action sur un ordre (même clé « ordres ») et toutes les minutes.
+ * Appel « d'arrière-plan » : une page laissée ouverte sans personne devant ne prolonge pas la session.
  */
 export function useEnAttente() {
   const { peut } = useAuth();
   return useQuery({
     queryKey: ['ordres', 'en-attente'],
-    queryFn: () => api.get<EnAttente>('/ordres-mission/en-attente'),
+    queryFn: () => api.getArrierePlan<EnAttente>('/ordres-mission/en-attente'),
     enabled: peut('ordres.voir'),
     refetchInterval: 60_000,
     staleTime: 20_000,

@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, type ReactNode } from 'react';
 import { api, ErreurApi } from './api';
+import SurveillanceSession from './composants/SurveillanceSession';
+import { modePdf } from './hooks';
 
 export type RoleCode = 'admin' | 'responsable_admin' | 'responsable';
 
@@ -64,7 +66,12 @@ export function FournisseurAuth({ children }: { children: ReactNode }) {
     peut: (permission) => utilisateur?.permissions.includes(permission) ?? false,
   };
 
-  return <Contexte.Provider value={valeur}>{children}</Contexte.Provider>;
+  return (
+    <Contexte.Provider value={valeur}>
+      {children}
+      {utilisateur && !modePdf() && <SurveillanceSession onDeconnexion={valeur.deconnexion} />}
+    </Contexte.Provider>
+  );
 }
 
 export function useAuth() {
