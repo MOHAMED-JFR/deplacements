@@ -20,7 +20,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import JaugeCredit from '../../composants/JaugeCredit';
-import { useCreditsSituation } from '../../credits';
+import { titreExercice, useCreditsSituation } from '../../credits';
 import { avecTri, EnTeteTri, useTri, type EtatTri, type SensTri } from '../../composants/EnTeteTri';
 import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dateFr, dirhams } from '../../format';
@@ -445,11 +445,11 @@ export default function PageSituation() {
           {creditsAnnee && (
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="mb-3 text-sm font-semibold text-slate-800">
-                Crédits de l’exercice {creditsAnnee.annee}{creditsAnnee.clotureLe && ' (clôturé)'} <span className="font-normal text-slate-500">— toute la Cour, indépendamment des autres filtres</span>
+                Crédits — {titreExercice(creditsAnnee)}{creditsAnnee.clotureLe && ' (clôturé)'} <span className="font-normal text-slate-500">— toute la Cour, indépendamment des autres filtres</span>
               </h2>
               <div className="grid gap-4 md:grid-cols-2">
-                <JaugeCredit zone="interieur" solde={creditsAnnee.soldes.interieur} />
-                <JaugeCredit zone="etranger" solde={creditsAnnee.soldes.etranger} />
+                <JaugeCredit zone="interieur" solde={creditsAnnee.soldes.interieur} cloture={creditsAnnee.clotureLe !== null} />
+                <JaugeCredit zone="etranger" solde={creditsAnnee.soldes.etranger} cloture={creditsAnnee.clotureLe !== null} />
               </div>
             </section>
           )}

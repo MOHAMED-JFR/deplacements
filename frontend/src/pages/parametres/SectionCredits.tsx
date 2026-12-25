@@ -1,14 +1,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CalendarPlus, History, LoaderCircle, Lock, LockOpen, PlusCircle, Wallet } from 'lucide-react';
+import { CalendarPlus, ChevronDown, ChevronLeft, ChevronRight, History, LoaderCircle, Lock, LockOpen, Pencil, PlusCircle, Wallet } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../../api';
 import BoiteConfirmation from '../../composants/BoiteConfirmation';
 import Fenetre from '../../composants/Fenetre';
-import JaugeCredit from '../../composants/JaugeCredit';
+import JaugeCredit, { etatCredit } from '../../composants/JaugeCredit';
 import { useNotifier } from '../../composants/Notifications';
-import { CLE_CREDITS, useExercices, type Exercice } from '../../credits';
+import { CLE_CREDITS, titreExercice, useExercices, type Exercice, type Solde } from '../../credits';
 import { aujourdhui, dirhams, horodatageFr } from '../../format';
 import type { Zone } from '../../types';
+
+/** Au-delà, la liste des exercices est découpée en pages (comme les comptes) */
+const EXERCICES_PAR_PAGE = 10;
 
 const champ = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-cdc-600 focus:ring-2 focus:ring-cdc-100';
 const NOM_ZONE: Record<Zone, string> = { interieur: 'intérieures', etranger: 'étrangères' };
@@ -25,23 +28,33 @@ export default function SectionCredits() {
   const { data: exercices, isPending, isError, error } = useExercices();
   const [ouverture, setOuverture] = useState(false);
   const [ajustement, setAjustement] = useState<Exercice | null>(null);
+  const [renommage, setRenommage] = useState<Exercice | null>(null);
   const [action, setAction] = useState<Action | null>(null);
+  const [erreurAction, setErreurAction] = useState<string | null>(null);
   const [historique, setHistorique] = useState<number | null>(null);
+  // Exercices ouverts ou repliés à la main ; sinon seul l'exercice principal est déplié
+  const [deplies, setDeplies] = useState<Record<number, boolean>>({});
+  const [page, setPage] = useState(1);
 
   const changer = useMutation({
-    mutationFn: ({ type, e, motif }: Action & { motif?: string }) =>
-      api.post<Exercice[]>(`/credits/exercices/${e.annee}/${type}`, type === 'reouverture' ? { motif } : {}),
+    mutationFn: ({ type, e, motif, motDePasse }: Action & { motif?: string; motDePasse?: string }) =>
+      api.post<Exercice[]>(`/credits/exercices/${e.annee}/${type}`, type === 'reouverture' ? { motif, motDePasse } : { motDePasse }),
     onSuccess: (r, { type, e }) => {
       client.setQueryData([CLE_CREDITS, 'exercices'], r);
       client.invalidateQueries({ queryKey: [CLE_CREDITS] });
-      notifier('succes', type === 'cloture' ? `Exercice ${e.annee} clôturé.` : `Exercice ${e.annee} rouvert.`);
+      notifier('succes', type === 'cloture' ? `${titreExercice(e)} : clôturé.` : `${titreExercice(e)} : rouvert.`);
       setAction(null);
     },
-    onError: (x: Error) => {
-      notifier('erreur', x.message);
-      setAction(null);
-    },
+    // La boîte reste ouverte : la personne corrige son mot de passe, ou lit le refus et annule
+    onError: (x: Error) => setErreurAction(x.message),
   });
+
+  // Exercice principal : l'année en cours, sinon le plus récent non clôturé, sinon le plus récent
+  const anneeCourante = Number(aujourdhui().slice(0, 4));
+  const principal = (exercices?.find((e) => e.annee === anneeCourante) ?? exercices?.find((e) => !e.clotureLe) ?? exercices?.[0])?.annee;
+  const nbPages = Math.max(1, Math.ceil((exercices?.length ?? 0) / EXERCICES_PAR_PAGE));
+  const pageCourante = Math.min(page, nbPages);
+  const affiches = exercices?.slice((pageCourante - 1) * EXERCICES_PAR_PAGE, pageCourante * EXERCICES_PAR_PAGE) ?? [];
 
   // Exercice proposé à l'ouverture : l'année en cours, sinon la première année suivante non ouverte
   const ouverts = new Set((exercices ?? []).map((e) => e.annee));
@@ -73,32 +86,52 @@ export default function SectionCredits() {
           <p className="mt-1">Dès l’ouverture du premier exercice, chaque année suivante devra avoir ses propres crédits avant d’y enregistrer un ordre.</p>
         </div>
       ) : (
+        <>
         <ul className="divide-y divide-slate-100">
-          {exercices.map((e) => (
-            <li key={e.annee} className={`p-5 ${e.clotureLe ? 'bg-slate-50/70' : ''}`}>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900">Exercice {e.annee}</h3>
+          {affiches.map((e) => {
+            const deplie = deplies[e.annee] ?? e.annee === principal;
+            return (
+            <li key={e.annee} className={e.clotureLe ? 'bg-slate-50/70' : ''}>
+              <h3>
+              <button type="button" aria-expanded={deplie} onClick={() => setDeplies((d) => ({ ...d, [e.annee]: !deplie }))}
+                className="flex w-full flex-wrap items-center gap-2 px-5 py-3.5 text-left hover:bg-slate-50">
+                <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${deplie ? '' : '-rotate-90'}`} />
+                <span className="text-base font-bold text-slate-900">{titreExercice(e)}</span>
                 <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${e.clotureLe ? 'bg-slate-200 text-slate-700' : 'bg-cdc-50 text-cdc-700'}`}>
                   {e.clotureLe ? <><Lock className="h-3 w-3" /> Clôturé</> : 'Ouvert'}
                 </span>
-                {e.clotureLe && <span className="text-xs text-slate-500">le {horodatageFr(e.clotureLe)}{e.cloturePar && ` par ${e.cloturePar}`}</span>}
-                {e.nonRegles > 0 && <span className="text-xs text-slate-500">{e.nonRegles} ordre(s) pas encore réglé(s)</span>}
-              </div>
+                {deplie ? (
+                  <>
+                    {e.clotureLe && <span className="text-xs text-slate-500">le {horodatageFr(e.clotureLe)}{e.cloturePar && ` par ${e.cloturePar}`}</span>}
+                    {e.nonRegles > 0 && <span className="text-xs text-slate-500">{e.nonRegles} ordre(s) pas encore réglé(s)</span>}
+                  </>
+                ) : (
+                  <span className="flex w-full flex-col gap-1 pl-6 text-xs text-slate-600 lg:ml-auto lg:w-auto lg:flex-row lg:gap-3 lg:pl-0">
+                    <ResumeCredit nom="Intérieur" solde={e.soldes.interieur} cloture={e.clotureLe !== null} />
+                    <ResumeCredit nom="Étranger" solde={e.soldes.etranger} cloture={e.clotureLe !== null} />
+                  </span>
+                )}
+              </button>
+              </h3>
+              {deplie && (
+              <div className="px-5 pb-5">
               <div className="grid gap-4 md:grid-cols-2">
-                <JaugeCredit zone="interieur" solde={e.soldes.interieur} />
-                <JaugeCredit zone="etranger" solde={e.soldes.etranger} />
+                <JaugeCredit zone="interieur" solde={e.soldes.interieur} cloture={e.clotureLe !== null} />
+                <JaugeCredit zone="etranger" solde={e.soldes.etranger} cloture={e.clotureLe !== null} />
               </div>
               <div className="mt-3 flex flex-wrap gap-1 sm:justify-end">
                 <button type="button" onClick={() => setHistorique((h) => (h === e.annee ? null : e.annee))} aria-expanded={historique === e.annee}
                   className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"><History className="h-3.5 w-3.5" /> Mouvements ({e.mouvements.length})</button>
+                <button type="button" onClick={() => setRenommage(e)}
+                  className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"><Pencil className="h-3.5 w-3.5" /> Renommer</button>
                 {e.clotureLe ? (
-                  <button type="button" onClick={() => setAction({ type: 'reouverture', e })}
+                  <button type="button" onClick={() => { setErreurAction(null); setAction({ type: 'reouverture', e }); }}
                     className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"><LockOpen className="h-3.5 w-3.5" /> Rouvrir</button>
                 ) : (
                   <>
                     <button type="button" onClick={() => setAjustement(e)}
                       className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-cdc-700 hover:bg-cdc-50"><PlusCircle className="h-3.5 w-3.5" /> Augmenter ou diminuer</button>
-                    <button type="button" onClick={() => setAction({ type: 'cloture', e })}
+                    <button type="button" onClick={() => { setErreurAction(null); setAction({ type: 'cloture', e }); }}
                       className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50"><Lock className="h-3.5 w-3.5" /> Clôturer</button>
                   </>
                 )}
@@ -121,19 +154,38 @@ export default function SectionCredits() {
                   </table>
                 </div>
               )}
+              </div>
+              )}
             </li>
-          ))}
+            );
+          })}
         </ul>
+        {nbPages > 1 && (
+          <nav className="flex flex-col items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-600 sm:flex-row" aria-label="Pagination des exercices">
+            <span>{exercices.length} exercices</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={pageCourante <= 1} onClick={() => setPage(pageCourante - 1)}
+                className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /> Précédent</button>
+              <span>Page {pageCourante} / {nbPages}</span>
+              <button type="button" disabled={pageCourante >= nbPages} onClick={() => setPage(pageCourante + 1)}
+                className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 disabled:opacity-40">Suivant <ChevronRight className="h-4 w-4" /></button>
+            </div>
+          </nav>
+        )}
+        </>
       )}
 
       {ouverture && exercices && <FenetreOuverture annee={prochaine} precedent={exercices[0] ?? null} onFermer={() => setOuverture(false)} />}
+      {renommage && <FenetreRenommage e={renommage} onFermer={() => setRenommage(null)} />}
       {ajustement && <FenetreAjustement e={ajustement} onFermer={() => setAjustement(null)} />}
 
       <BoiteConfirmation
         ouvert={action !== null}
         danger={action?.type === 'cloture'}
         demanderMotif={action?.type === 'reouverture'}
-        titre={action ? (action.type === 'cloture' ? `Clôturer l’exercice ${action.e.annee} ?` : `Rouvrir l’exercice ${action.e.annee} ?`) : ''}
+        demanderMotDePasse
+        erreur={erreurAction}
+        titre={action ? (action.type === 'cloture' ? `Clôturer « ${titreExercice(action.e)} » ?` : `Rouvrir « ${titreExercice(action.e)} » ?`) : ''}
         message={action && (action.type === 'cloture' ? (
           <>
             <p>Plus aucun ordre de mission daté de {action.e.annee} ne pourra être créé ou enregistré, et ses crédits ne pourront plus changer.</p>
@@ -142,10 +194,26 @@ export default function SectionCredits() {
           </>
         ) : <p>De nouveaux ordres datés de {action.e.annee} pourront à nouveau être enregistrés, dans la limite des crédits. La réouverture est inscrite au journal.</p>)}
         libelleConfirmer={action?.type === 'cloture' ? 'Clôturer' : 'Rouvrir'}
-        onConfirmer={(motif) => (action ? changer.mutateAsync({ ...action, motif }).then(() => undefined, () => undefined) : undefined)}
+        onConfirmer={(motif, motDePasse) => (action ? changer.mutateAsync({ ...action, motif, motDePasse }).then(() => undefined, () => undefined) : undefined)}
         onAnnuler={() => setAction(null)}
       />
     </section>
+  );
+}
+
+/** Résumé d'un régime sur la ligne d'un exercice replié */
+function ResumeCredit({ nom, solde, cloture }: { nom: string; solde: Solde; cloture: boolean }) {
+  const { taux, alerte } = etatCredit(solde);
+  return (
+    // Colonnes de largeur fixe (écran large) : les montants s'alignent d'une année à l'autre
+    <span className="flex flex-wrap items-center gap-1.5 sm:grid sm:grid-cols-[3.75rem_6.5rem_5.5rem_6.5rem]">
+      <span>{nom} :</span>
+      <strong className="font-mono text-slate-900 sm:text-right">{dirhams(solde.disponible)}</strong>
+      <span>DH {cloture ? 'non utilisés' : 'disponibles'}</span>
+      {alerte && !cloture
+        ? <span className={`justify-self-start rounded-full px-2 py-0.5 text-[11px] font-semibold ${alerte.classe}`}>{alerte.texte}</span>
+        : <span className="text-slate-500">({taux.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} % consommé)</span>}
+    </span>
   );
 }
 
@@ -156,6 +224,37 @@ function Libelle({ texte, aide, children }: { texte: string; aide?: ReactNode; c
       {children}
       {aide && <span className="mt-1 block text-xs text-slate-500">{aide}</span>}
     </label>
+  );
+}
+
+function FenetreRenommage({ e, onFermer }: { e: Exercice; onFermer: () => void }) {
+  const client = useQueryClient();
+  const notifier = useNotifier();
+  const [nom, setNom] = useState(e.nom ?? '');
+  const [erreur, setErreur] = useState<string | null>(null);
+  const envoi = useMutation({
+    mutationFn: () => api.put<Exercice[]>(`/credits/exercices/${e.annee}`, { nom: nom.trim() || null }),
+    onSuccess: (r) => {
+      client.setQueryData([CLE_CREDITS, 'exercices'], r);
+      client.invalidateQueries({ queryKey: [CLE_CREDITS] });
+      notifier('succes', `Nouveau nom : ${titreExercice({ annee: e.annee, nom: nom.trim() || null })}.`);
+      onFermer();
+    },
+    onError: (x: Error) => setErreur(x.message),
+  });
+  return (
+    <Fenetre titre={`Renommer l’exercice ${e.annee}`} onFermer={onFermer}>
+      <form onSubmit={(x) => { x.preventDefault(); setErreur(null); envoi.mutate(); }} className="space-y-4">
+        {erreur && <Erreur texte={erreur} />}
+        <label className="block text-sm">
+          <span className="mb-1 block text-xs font-medium text-slate-600">Nom affiché</span>
+          <input autoFocus className={champ} minLength={3} maxLength={80} value={nom} onChange={(x) => setNom(x.target.value)} placeholder={`Exercice ${e.annee}`} />
+          <span className="mt-1 block text-xs text-slate-500">Laissez vide pour revenir à « Exercice {e.annee} ». L’année et les crédits ne changent pas.</span>
+        </label>
+        <p className="text-sm text-slate-600">Affichage : <strong className="text-slate-900">{titreExercice({ annee: e.annee, nom: nom.trim() || null })}</strong></p>
+        <Boutons libelle="Renommer" onFermer={onFermer} />
+      </form>
+    </Fenetre>
   );
 }
 
@@ -256,7 +355,7 @@ function FenetreAjustement({ e, onFermer }: { e: Exercice; onFermer: () => void 
   const apres = Number(e.soldes[zone].disponible) + signe * Number(nettoyer(montant) || 0);
 
   return (
-    <Fenetre titre={`Modifier les crédits ${e.annee}`} onFermer={onFermer}>
+    <Fenetre titre={`Modifier les crédits — ${titreExercice(e)}`} onFermer={onFermer}>
       <form onSubmit={soumettre} className="space-y-4">
         {erreur && <Erreur texte={erreur} />}
         <div className="grid grid-cols-2 gap-3">
@@ -283,11 +382,17 @@ function FenetreAjustement({ e, onFermer }: { e: Exercice; onFermer: () => void 
       </form>
       <BoiteConfirmation
         ouvert={confirmer}
+        demanderMotDePasse
+        erreur={erreur}
         titre={sens === 'plus' ? 'Augmenter le crédit ?' : 'Diminuer le crédit ?'}
         message={<>Indemnités {NOM_ZONE[zone]} {e.annee} : <strong>{sens === 'plus' ? '+' : '−'}{dirhams(nettoyer(montant) || 0)} DH</strong><br />Nouveau disponible : <strong>{dirhams(apres)} DH</strong></>}
         libelleConfirmer="Enregistrer"
-        onConfirmer={() => envoi.mutateAsync({ zone, montant: `${sens === 'moins' ? '-' : ''}${nettoyer(montant)}`, motif }).then(() => undefined, () => setConfirmer(false))}
-        onAnnuler={() => setConfirmer(false)}
+        onConfirmer={(_, motDePasse) => {
+          setErreur(null);
+          // Refus : la boîte reste ouverte avec le message (mot de passe à corriger, disponible insuffisant…)
+          return envoi.mutateAsync({ zone, montant: `${sens === 'moins' ? '-' : ''}${nettoyer(montant)}`, motif, motDePasse }).then(() => undefined, () => undefined);
+        }}
+        onAnnuler={() => { setErreur(null); setConfirmer(false); }}
       />
     </Fenetre>
   );

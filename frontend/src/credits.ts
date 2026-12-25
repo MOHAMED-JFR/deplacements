@@ -14,6 +14,8 @@ export type Soldes = Record<Zone, Solde>;
 
 export interface Exercice {
   annee: number;
+  /** Nom donné par l'administrateur ; null = « Exercice 2026 » */
+  nom: string | null;
   clotureLe: string | null;
   cloturePar: string | null;
   /** Ordres enregistrés ou visés, pas encore réglés */
@@ -21,6 +23,10 @@ export interface Exercice {
   soldes: Soldes;
   mouvements: { id: number; zone: Zone; montant: string; motif: string; par: string; le: string }[];
 }
+
+/** Nom affiché ; l'année reste toujours visible, même si le nom choisi ne la contient pas */
+export const titreExercice = (e: Pick<Exercice, 'annee' | 'nom'>) =>
+  !e.nom ? `Exercice ${e.annee}` : e.nom.includes(String(e.annee)) ? e.nom : `${e.nom} (${e.annee})`;
 
 export interface Disponible {
   etat: 'sans_limite' | 'non_ouvert' | 'ouvert' | 'cloture';
@@ -46,7 +52,7 @@ export function useDisponible(annee: number, zone: Zone) {
 export function useCreditsSituation(annee: string, actif: boolean) {
   return useQuery({
     queryKey: [CLE_CREDITS, 'situation', annee],
-    queryFn: () => api.get<{ exercice: Pick<Exercice, 'annee' | 'clotureLe' | 'soldes'> | null }>(`/credits/situation?annee=${annee}`),
+    queryFn: () => api.get<{ exercice: Pick<Exercice, 'annee' | 'nom' | 'clotureLe' | 'soldes'> | null }>(`/credits/situation?annee=${annee}`),
     enabled: actif && annee !== '',
   });
 }

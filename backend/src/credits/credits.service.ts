@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthService } from '../auth/auth.service.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { enCentimes, enDirhams } from '../indemnites/montants.js';
@@ -38,6 +39,7 @@ export class CreditsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly auth: AuthService,
   ) {}
 
   // ───────────── Lecture ─────────────
@@ -94,6 +96,7 @@ export class CreditsService {
     return Promise.all(
       exercices.map(async (e) => ({
         annee: e.annee,
+        nom: e.nom,
         clotureLe: e.clotureLe?.toISOString() ?? null,
         cloturePar: e.cloturePar?.nomComplet ?? null,
         nonRegles: await this.prisma.ordreMission.count({ where: { annee: e.annee, deletedAt: null, statut: { in: ['enregistre', 'vise'] } } }),
@@ -109,7 +112,7 @@ export class CreditsService {
   async situation(u: UtilisateurConnecte, annee: number) {
     if (u.juridictionId || u.servicesNoms) return { exercice: null };
     const e = await this.prisma.exercice.findUnique({ where: { annee } });
-    return { exercice: e && { annee, clotureLe: e.clotureLe?.toISOString() ?? null, soldes: await this.soldesLisibles(annee) } };
+    return { exercice: e && { annee, nom: e.nom, clotureLe: e.clotureLe?.toISOString() ?? null, soldes: await this.soldesLisibles(annee) } };
   }
 
   /** Crédit restant pour le formulaire d'un ordre */
@@ -175,10 +178,30 @@ export class CreditsService {
     return this.lister();
   }
 
+  /** Nom affiché d'un exercice, même clôturé. L'année et les montants ne changent pas. */
+  async renommer(u: UtilisateurConnecte, annee: number, nom: string | null, req: Request) {
+    const e = await this.prisma.exercice.findUnique({ where: { annee }, select: { nom: true } });
+    if (!e) throw new NotFoundException(`L’exercice ${annee} n’est pas ouvert.`);
+    if (e.nom !== nom) {
+      await this.prisma.exercice.update({ where: { annee }, data: { nom } });
+      await this.tracer('exercice.renommer', u, annee, { ancienNom: e.nom, nouveauNom: nom }, req);
+    }
+    return this.lister();
+  }
+
+  /** Clôture, réouverture et modification d'un crédit : l'administrateur confirme avec son mot de passe */
+  private async verifierMotDePasse(u: UtilisateurConnecte, annee: number, motDePasse: string, operation: string, req: Request) {
+    if (await this.auth.motDePasseCorrect(u.id, motDePasse)) return;
+    await this.tracer('credit.refuse', u, annee, { operation }, req);
+    // 400 et non 401 : la session reste valable
+    throw new BadRequestException('Mot de passe incorrect.');
+  }
+
   /** Augmentation ou diminution en cours d'année, avec un motif. Une diminution ne peut pas dépasser le disponible. */
   async mouvement(u: UtilisateurConnecte, annee: number, dto: MouvementDto, req: Request) {
     const montant = versCentimes(dto.montant);
     if (montant === 0) throw new BadRequestException('Le montant ne peut pas être nul.');
+    await this.verifierMotDePasse(u, annee, dto.motDePasse, 'Augmentation ou diminution d’un crédit', req);
     await this.prisma.$transaction(async (tx) => {
       await this.exigerOuvert(tx, annee);
       const { disponible } = (await this.soldes(annee, tx))[dto.zone];
@@ -195,7 +218,8 @@ export class CreditsService {
    * Clôture : plus aucun nouvel ordre ni mouvement de crédit sur l'exercice. Le solde n'est pas reporté.
    * Les ordres déjà enregistrés gardent leur circuit habituel (visa, règlement, suppression) : règle à préciser avec la Cour.
    */
-  async cloturer(u: UtilisateurConnecte, annee: number, req: Request) {
+  async cloturer(u: UtilisateurConnecte, annee: number, motDePasse: string, req: Request) {
+    await this.verifierMotDePasse(u, annee, motDePasse, 'Clôture', req);
     await this.prisma.$transaction(async (tx) => {
       await this.exigerOuvert(tx, annee);
       await tx.exercice.update({ where: { annee }, data: { clotureLe: new Date(), clotureParId: u.id } });
@@ -206,7 +230,8 @@ export class CreditsService {
   }
 
   /** Annule une clôture faite par erreur */
-  async rouvrir(u: UtilisateurConnecte, annee: number, motif: string, req: Request) {
+  async rouvrir(u: UtilisateurConnecte, annee: number, motif: string, motDePasse: string, req: Request) {
+    await this.verifierMotDePasse(u, annee, motDePasse, 'Réouverture', req);
     const maj = await this.prisma.exercice.updateMany({ where: { annee, clotureLe: { not: null } }, data: { clotureLe: null, clotureParId: null } });
     if (maj.count === 0) throw new ConflictException(`L’exercice ${annee} n’est pas clôturé.`);
     await this.tracer('exercice.rouvrir', u, annee, { motif }, req);

@@ -37,7 +37,23 @@ export class OuvertureDto extends AnneeDto {
   reference?: string | null;
 }
 
-export class MouvementDto {
+/** L'administrateur confirme avec son mot de passe */
+export class ConfirmationDto {
+  @IsString({ message: 'Saisissez votre mot de passe.' })
+  @Length(1, 200, { message: 'Saisissez votre mot de passe.' })
+  motDePasse: string;
+}
+
+export class RenommerDto {
+  /** Vide = nom habituel (« Exercice 2026 ») */
+  @texte()
+  @IsOptional()
+  @IsString()
+  @Length(3, 80, { message: 'Le nom doit contenir entre 3 et 80 caractères.' })
+  nom?: string | null;
+}
+
+export class MouvementDto extends ConfirmationDto {
   @IsIn(['interieur', 'etranger'])
   zone: 'interieur' | 'etranger';
 
@@ -52,7 +68,7 @@ export class MouvementDto {
   motif: string;
 }
 
-export class ReouvertureDto {
+export class ReouvertureDto extends ConfirmationDto {
   @texte()
   @IsString({ message: 'Le motif est obligatoire.' })
   @Length(5, 255, { message: 'Le motif doit contenir entre 5 et 255 caractères.' })

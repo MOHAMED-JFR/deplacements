@@ -378,6 +378,8 @@ model Deplacement {
 /// Exercice budgétaire ouvert par l'administrateur. Clôturé : plus aucun nouvel ordre à cette année.
 model Exercice {
   annee        Int               @id @db.SmallInt
+  /// Nom libre donné par l'administrateur (vide = « Exercice 2026 »)
+  nom          String?           @db.VarChar(80)
   clotureLe    DateTime?         @map("cloture_le")
   clotureParId Int?              @map("cloture_par")
   creeParId    Int               @map("cree_par")
