@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
 import { Permission, Utilisateur } from '../auth/decorateurs.js';
@@ -68,5 +68,11 @@ export class JournalController {
       'Cache-Control': 'no-store',
     });
     res.send(csv);
+  }
+
+  @Get(':id')
+  @Permission('journal.voir')
+  entree(@Param('id', ParseIntPipe) id: number) {
+    return this.journal.entree(id);
   }
 }

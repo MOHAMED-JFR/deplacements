@@ -149,6 +149,42 @@ describe('Sécurité générale', () => {
     expect(trace).not.toBeNull();
   });
 
+  it('session : l’activité relance la durée, une requête automatique ne la prolonge pas, fin après inactivité', async () => {
+    const compte = await prisma.utilisateur.findUniqueOrThrow({ where: { identifiant: `regisseur.${RUN}` } });
+    const s = await connecter(compte.identifiant);
+    const lignes = () => prisma.sessionHttp.findMany({ where: { data: { contains: `"utilisateurId":${compte.id},` } }, orderBy: { expires: 'desc' } });
+    // La session de ce test : la seule dont on raccourcit la fin (l'autre appartient à « sessions.regisseur »)
+    const avant = new Set((await lignes()).map((l) => l.sessionId));
+    const autres = await connecter(compte.identifiant);
+    const sessionId = (await lignes()).find((l) => !avant.has(l.sessionId))!.sessionId;
+    await s.post('/api/auth/deconnexion').set(H).expect(204);
+    const maintenant = () => Math.floor(Date.now() / 1000);
+    const fin = async () => (await prisma.sessionHttp.findUniqueOrThrow({ where: { sessionId } })).expires;
+    const fixer = (secondes: number) => prisma.sessionHttp.update({ where: { sessionId }, data: { expires: maintenant() + secondes } });
+
+    await fixer(120);
+    const auto = await autres.get('/api/ordres-mission/en-attente').set('X-Arriere-Plan', '1').expect(200);
+    expect(auto.headers['set-cookie']).toBeUndefined();
+    expect(await fin()).toBeLessThanOrEqual(maintenant() + 120);
+
+    // Temps restant réel, sans le prolonger
+    const { restant, duree } = (await autres.get('/api/auth/session').set('X-Arriere-Plan', '1').expect(200)).body;
+    expect(duree).toBe(3600);
+    expect(restant).toBeGreaterThan(100);
+    expect(restant).toBeLessThanOrEqual(120);
+    expect(await fin()).toBeLessThanOrEqual(maintenant() + 120);
+
+    const action = await autres.get('/api/auth/moi').expect(200);
+    expect(action.headers['set-cookie']).toBeDefined();
+    expect(await fin()).toBeGreaterThan(maintenant() + 3500); // de nouveau 60 minutes
+
+    expect((await autres.get('/api/auth/session').set('X-Arriere-Plan', '1').expect(200)).body.restant).toBeGreaterThan(3500);
+
+    await fixer(-1);
+    await autres.get('/api/ordres-mission/en-attente').set('X-Arriere-Plan', '1').expect(401);
+    await autres.get('/api/auth/moi').expect(401);
+  });
+
   it('cache la technologie du serveur', async () => {
     const r = await request(app.getHttpServer()).get('/api/sante').expect(200);
     expect(r.headers['x-powered-by']).toBeUndefined();
@@ -189,6 +225,23 @@ describe('Ordres de mission : cycle complet', () => {
     expect(r.body.statut).toBe('enregistre');
     expect(r.body.numero).toBe(`1/2026-${CODE_A}`);
     expect(r.body.numeroTracabilite).toMatch(/^OM-2026-\d{6}$/);
+  });
+
+  it('date de l’ordre : le jour du premier départ ou avant', async () => {
+    const corps = (dateOrdre: string) => ({
+      ...ordre(ids.agentA, [{ departLe: '2023-05-10T05:00', retourLe: '2023-05-11T21:00' }, { departLe: '2023-05-15T05:00', retourLe: '2023-05-15T21:00' }]), dateOrdre,
+    });
+    for (const chemin of ['', '/enregistrer']) {
+      const r = await sessions.respAdmin.post(`/api/ordres-mission${chemin}`).set(H).send(corps('2023-05-11')).expect(400);
+      expect(r.body.message).toContain('le premier départ est le 10/05/2023');
+    }
+    const b = (await sessions.respAdmin.post('/api/ordres-mission').set(H).send(corps('2023-05-10')).expect(201)).body; // le jour même
+    await sessions.respAdmin.put(`/api/ordres-mission/${b.uid}`).set(H).send(corps('2023-05-12')).expect(400);
+    // Ancien brouillon hors règle : refusé à l'enregistrement
+    await prisma.ordreMission.update({ where: { uid: b.uid }, data: { dateOrdre: new Date('2023-05-12T00:00:00Z') } });
+    await sessions.respAdmin.post(`/api/ordres-mission/${b.uid}/enregistrer`).set(H).expect(400);
+    await sessions.respAdmin.put(`/api/ordres-mission/${b.uid}`).set(H).send(corps('2023-05-01')).expect(200); // avant
+    await sessions.respAdmin.delete(`/api/ordres-mission/${b.uid}`).set(H).send({ motif: 'Nettoyage du test' }).expect(204);
   });
 
   it('« Fait à » : ville du compte qui crée l’ordre, jamais celle de l’agent en mission, et figée dans l’ordre', async () => {
@@ -339,6 +392,33 @@ describe('Ordres de mission : cycle complet', () => {
     await prisma.utilisateurPermission.delete({ where: { utilisateurId_permissionId: droit } });
   });
 
+  it('suppression d’un ordre réglé : administrateur national seulement, avec son mot de passe', async () => {
+    const o = (await sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H)
+      .send({ ...ordre(ids.agentA, [{ departLe: '2023-09-05T05:00', retourLe: '2023-09-05T21:00' }]), dateOrdre: '2023-09-01' }).expect(201)).body;
+    const supprimer = (s: typeof sessions.admin, corps: object) => s.post(`/api/ordres-mission/${o.uid}/suppression-regle`).set(H).send(corps);
+    const bon = { motif: 'Mission annulée après paiement', motDePasse: 'Admin-Test-2026' };
+
+    await supprimer(sessions.admin, bon).expect(409); // pas encore réglé : suppression habituelle
+    await sessions.regisseur.post(`/api/ordres-mission/${o.uid}/viser`).set(H).expect(200);
+    await sessions.regisseur.post(`/api/ordres-mission/${o.uid}/regler`).set(H).expect(200);
+
+    // Aucun autre compte, même avec son propre mot de passe ; l'administrateur ne peut pas éviter la vérification
+    for (const s of [sessions.respAdmin, sessions.regisseur, sessions.respA]) await supprimer(s, { ...bon, motDePasse: MDP }).expect(403);
+    await sessions.admin.delete(`/api/ordres-mission/${o.uid}`).set(H).send({ motif: bon.motif }).expect(403);
+    await supprimer(sessions.admin, { motif: bon.motif }).expect(400);
+    await supprimer(sessions.admin, { motDePasse: bon.motDePasse }).expect(400);
+    const refus = await supprimer(sessions.admin, { ...bon, motDePasse: 'mauvais-mot' }).expect(400);
+    expect(refus.body.message).toBe('Mot de passe incorrect.');
+    await sessions.admin.get(`/api/ordres-mission/${o.uid}`).expect(200); // toujours là, session intacte
+
+    await supprimer(sessions.admin, bon).expect(204);
+    await sessions.admin.get(`/api/ordres-mission/${o.uid}`).expect(404);
+    const traces = await prisma.journalAudit.findMany({ where: { entiteId: o.id, action: { in: ['om.suppression_refusee', 'om.supprimer_regle'] } }, orderBy: { id: 'asc' } });
+    expect(traces.map((t) => t.action)).toEqual(['om.suppression_refusee', 'om.supprimer_regle']);
+    expect(traces[1].details).toMatchObject({ numero: o.numero, statut: 'regle', motif: bon.motif });
+    expect(JSON.stringify(traces)).not.toContain(bon.motDePasse); // le mot de passe n'est jamais écrit
+  });
+
   it('suppression : motif obligatoire, interdite si réglé, tracée dans le journal', async () => {
     await sessions.respAdmin.delete(`/api/ordres-mission/${uid}`).set(H).send({ motif: 'Erreur de saisie' }).expect(403);
 
@@ -363,7 +443,7 @@ describe('Impression des documents officiels', () => {
     await sessions.respAdmin.post(`/api/ordres-mission/${brouillon.body.uid}/impression`).set(H)
       .send({ document: 'ordre_mission' }).expect(409);
 
-    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle' } });
+    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle', deletedAt: null } });
     await sessions.respAdmin.post(`/api/ordres-mission/${o.uid}/impression`).set(H).send({ document: 'inconnu' }).expect(400);
     await sessions.respAdmin.post(`/api/ordres-mission/${o.uid}/impression`).set(H)
       .send({ document: 'etat_sommes_dues' }).expect(204);
@@ -373,14 +453,14 @@ describe('Impression des documents officiels', () => {
   });
 
   it('fournit le montant en lettres pour l’état des sommes dues', async () => {
-    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle' } });
+    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle', deletedAt: null } });
     const r = await sessions.respAdmin.get(`/api/ordres-mission/${o.uid}`).expect(200);
     expect(r.body.totalNetEnLettres).toBe('Cent quatre-vingts dirhams');
   });
 
   it('le responsable imprime sa juridiction, pas les autres', async () => {
-    const a = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle' } });
-    const b = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.b, statut: 'enregistre' } });
+    const a = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle', deletedAt: null } });
+    const b = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.b, statut: 'enregistre', deletedAt: null } });
     await sessions.respA.post(`/api/ordres-mission/${a.uid}/impression`).set(H).send({ document: 'ordre_mission' }).expect(204);
     await sessions.respA.post(`/api/ordres-mission/${b.uid}/impression`).set(H).send({ document: 'ordre_mission' }).expect(404);
   });
@@ -668,7 +748,7 @@ describe('Crédits annuels et clôture', () => {
   });
   const enregistrer = (agent: number, jour: string, annee = AN) => sessions.respAdmin.post('/api/ordres-mission/enregistrer').set(H).send(mission(agent, jour, annee));
   const solde = async () => (await sessions.admin.get('/api/credits').expect(200)).body.find((e: { annee: number }) => e.annee === AN).soldes.interieur;
-  const ajuster = async (montant: number) => sessions.admin.post(`${credits}/${AN}/mouvements`).set(H).send({ zone: 'interieur', montant: net(montant), motif: 'Ajustement de test' });
+  const ajuster = async (montant: number) => sessions.admin.post(`${credits}/${AN}/mouvements`).set(H).send({ zone: 'interieur', montant: net(montant), motif: 'Ajustement de test', motDePasse: 'Admin-Test-2026' });
 
   it('réservé à l’administrateur ; sans exercice ouvert, rien n’est limité', async () => {
     await sessions.respAdmin.get('/api/credits').expect(403);
@@ -729,6 +809,39 @@ describe('Crédits annuels et clôture', () => {
     }
   });
 
+  it('clôture et modification d’un crédit : mot de passe de l’administrateur obligatoire', async () => {
+    const mouvement = { zone: 'interieur', montant: '10', motif: 'Ajustement de test' };
+    const avant = await solde();
+    for (const [chemin, corps] of [['mouvements', mouvement], ['cloture', {}]] as const) {
+      const envoyer = (s: typeof sessions.admin, plus: object) => s.post(`${credits}/${AN}/${chemin}`).set(H).send({ ...corps, ...plus });
+      await envoyer(sessions.admin, {}).expect(400);
+      const r = await envoyer(sessions.admin, { motDePasse: 'mauvais-mot' }).expect(400);
+      expect(r.body.message).toBe('Mot de passe incorrect.');
+      await envoyer(sessions.respAdmin, { motDePasse: MDP }).expect(403);
+    }
+    expect(await solde()).toEqual(avant);
+    const e = (await sessions.admin.get('/api/credits').expect(200)).body.find((x: { annee: number }) => x.annee === AN);
+    expect(e.clotureLe).toBeNull();
+    const traces = await prisma.journalAudit.findMany({ where: { action: 'credit.refuse', entiteId: AN }, orderBy: { id: 'desc' }, take: 2 });
+    expect(traces).toHaveLength(2);
+    expect(JSON.stringify(traces)).not.toContain('mauvais-mot');
+  });
+
+  it('renommer un exercice : nom libre, l’année et les crédits ne changent pas', async () => {
+    const renommer = (nom: unknown, s = sessions.admin) => s.put(`${credits}/${AN}`).set(H).send({ nom });
+    const lire = async () => (await sessions.admin.get('/api/credits').expect(200)).body.find((x: { annee: number }) => x.annee === AN);
+    const avant = await lire();
+    await renommer('Budget de test', sessions.respAdmin).expect(403);
+    await renommer('ab').expect(400);
+    await renommer('x'.repeat(81)).expect(400);
+    await sessions.admin.put(`${credits}/2099`).set(H).send({ nom: 'Inconnu' }).expect(404);
+    await renommer('  Budget   de test ').expect(200);
+    expect(await lire()).toEqual({ ...avant, nom: 'Budget de test' });
+    await renommer('').expect(200); // retour au nom habituel
+    expect((await lire()).nom).toBeNull();
+    expect(await prisma.journalAudit.findFirst({ where: { action: 'exercice.renommer', entiteId: AN } })).not.toBeNull();
+  });
+
   it('situation : crédits visibles, sauf pour un compte limité à une juridiction', async () => {
     expect((await sessions.respAdmin.get(`/api/credits/situation?annee=${AN}`).expect(200)).body.exercice.soldes.etranger.disponible).toBe('1000.00');
     expect((await sessions.respA.get(`/api/credits/situation?annee=${AN}`).expect(200)).body.exercice).toBeNull();
@@ -737,7 +850,7 @@ describe('Crédits annuels et clôture', () => {
   it('clôture : plus d’ordre ni de mouvement ; l’année suivante exige son propre crédit', async () => {
     const enAttente = (await sessions.admin.get('/api/credits').expect(200)).body[0].nonRegles;
     expect(enAttente).toBeGreaterThan(0);
-    await sessions.admin.post(`${credits}/${AN}/cloture`).set(H).expect(200);
+    await sessions.admin.post(`${credits}/${AN}/cloture`).set(H).send({ motDePasse: 'Admin-Test-2026' }).expect(200);
     await enregistrer(ids.agentA, '04-01').expect(409);
     await sessions.respAdmin.post('/api/ordres-mission').set(H).send(mission(ids.agentA, '04-01')).expect(409);
     expect((await ajuster(50)).status).toBe(409);
@@ -750,8 +863,12 @@ describe('Crédits annuels et clôture', () => {
     await enregistrer(ids.agentA, '04-01', AN + 1).expect(201);
 
     // Réouverture en cas d'erreur, avec un motif ; tout est au journal
-    await sessions.admin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'x' }).expect(400);
-    await sessions.admin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'Clôture par erreur' }).expect(200);
+    await sessions.admin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'x', motDePasse: 'Admin-Test-2026' }).expect(400);
+    await sessions.admin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'Clôture par erreur' }).expect(400);
+    await sessions.admin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'Clôture par erreur', motDePasse: 'mauvais-mot' }).expect(400);
+    await sessions.respAdmin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'Clôture par erreur', motDePasse: MDP }).expect(403);
+    expect((await sessions.admin.get('/api/credits').expect(200)).body.find((x: { annee: number }) => x.annee === AN).clotureLe).not.toBeNull();
+    await sessions.admin.post(`${credits}/${AN}/reouverture`).set(H).send({ motif: 'Clôture par erreur', motDePasse: 'Admin-Test-2026' }).expect(200);
     for (const action of ['exercice.ouvrir', 'credit.modifier', 'exercice.cloturer', 'exercice.rouvrir']) {
       expect(await prisma.journalAudit.findFirst({ where: { action, entiteId: AN } })).not.toBeNull();
     }
@@ -872,6 +989,19 @@ describe('Journal d’audit', () => {
     expect(trace?.details).toMatchObject({ lignes: lignes.length - 1 });
   });
 
+  it('un événement : réservé à l’administrateur, avec tous ses détails', async () => {
+    const e = await prisma.journalAudit.findFirstOrThrow({ where: { action: 'om.supprimer_regle' }, orderBy: { id: 'desc' } });
+    const r = (await sessions.admin.get(`/api/journal/${e.id}`).expect(200)).body;
+    expect(r).toMatchObject({ id: e.id, action: 'om.supprimer_regle', utilisateur: { identifiant: 'admin.national' }, details: { statut: 'regle' } });
+    for (const chemin of [`/api/journal/${e.id}`, `/api/pdf/journal/${e.id}`]) {
+      await sessions.respAdmin.get(chemin).expect(403);
+      await request(app.getHttpServer()).get(chemin).expect(401);
+    }
+    await sessions.admin.get('/api/journal/999999999').expect(404);
+    await sessions.admin.get('/api/journal/abc').expect(400);
+    await sessions.admin.get('/api/pdf/journal/999999999').expect(404);
+  });
+
   it('aucune route ne permet de modifier ou supprimer le journal', async () => {
     await sessions.admin.delete('/api/journal').set(H).expect(404);
     await sessions.admin.post('/api/journal').set(H).send({}).expect(404);
@@ -959,12 +1089,12 @@ describe('PDF : droits et refus', () => {
     expect(r.headers['content-type']).toContain('text/html');
     expect(r.text).toContain('brouillon');
 
-    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle' } });
+    const o = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.a, statut: 'regle', deletedAt: null } });
     await sessions.respAdmin.get(`/api/pdf/ordres/${o.uid}/inconnu`).expect(404);
   });
 
   it('le responsable n’obtient pas le PDF d’une autre juridiction', async () => {
-    const autre = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.b, statut: 'enregistre' } });
+    const autre = await prisma.ordreMission.findFirstOrThrow({ where: { juridictionId: ids.b, statut: 'enregistre', deletedAt: null } });
     await sessions.respA.get(`/api/pdf/ordres/${autre.uid}/ordre-mission`).expect(404);
   });
 });

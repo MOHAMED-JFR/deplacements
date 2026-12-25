@@ -1,4 +1,4 @@
-import { Controller, Get, HttpException, Logger, Param, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, HttpException, Logger, Param, ParseIntPipe, Query, Req, Res } from '@nestjs/common';
 import { IsIn, IsOptional, IsString, Length } from 'class-validator';
 import { SENS } from '../commun/tri.js';
 import type { Request, Response } from 'express';
@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { Permission, Utilisateur } from '../auth/decorateurs.js';
 import type { UtilisateurConnecte } from '../auth/utilisateur-connecte.js';
 import { JournalDto } from '../journal/journal.dto.js';
+import { JournalService } from '../journal/journal.service.js';
 import { OrdresService } from '../ordres/ordres.service.js';
 import { UidPipe } from '../ordres/uid.pipe.js';
 import { SituationColonnesDto } from '../situation/situation.dto.js';
@@ -59,6 +60,7 @@ export class PdfController {
   constructor(
     private readonly pdf: PdfService,
     private readonly ordres: OrdresService,
+    private readonly evenements: JournalService,
     private readonly audit: AuditService,
   ) {}
 
@@ -101,6 +103,18 @@ export class PdfController {
       const contenu = await this.pdf.generer(`/journal?${versQuery(f)}`, req.headers.cookie, { paysage: true, sansBalises: true });
       await this.audit.journaliser({ action: 'journal.imprimer', utilisateurId: u.id, entite: 'journal', details: { filtres: f }, req });
       return { fichier: `Journal_audit_${new Date().toISOString().slice(0, 10)}.pdf`, contenu };
+    });
+  }
+
+  /** Fiche d'un seul événement du journal, avec tous ses détails */
+  @Get('journal/:id')
+  @Permission('journal.voir')
+  async evenement(@Utilisateur() u: UtilisateurConnecte, @Param('id', ParseIntPipe) id: number, @Req() req: Request, @Res() res: Response) {
+    await this.envoyer(res, async () => {
+      await this.evenements.entree(id); // 404 avant tout rendu
+      const contenu = await this.pdf.generer(`/journal/${id}/imprimer?pdf=1`, req.headers.cookie);
+      await this.audit.journaliser({ action: 'journal.imprimer', utilisateurId: u.id, entite: 'journal', details: { evenement: id }, req });
+      return { fichier: `Journal_audit_evenement_${id}.pdf`, contenu };
     });
   }
 

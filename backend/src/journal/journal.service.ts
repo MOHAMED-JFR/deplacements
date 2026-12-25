@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { actionsDe, CATEGORIES, decrire, EVENEMENTS, type Categorie } from './evenements.js';
@@ -89,6 +89,13 @@ export class JournalService {
       take: 100_000,
     });
     return this.serialiser(entrees);
+  }
+
+  /** Un seul événement (fiche imprimée) */
+  async entree(id: number) {
+    const e = await this.prisma.journalAudit.findUnique({ where: { id }, include: INCLUSION });
+    if (!e) throw new NotFoundException('Événement introuvable.');
+    return (await this.serialiser([e]))[0];
   }
 
   private async serialiser(entrees: Entree[]) {

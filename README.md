@@ -61,16 +61,18 @@ Fichiers dans `frontend/public/`, tirés du logo publié sur courdescomptes.ma (
 ## Règles importantes
 
 - Toutes les routes du serveur exigent une connexion, sauf celles marquées `@Public()`.
+- Session : fin après `SESSION_DUREE_MINUTES` (60) sans activité. Souris, clavier, défilement et actions relancent la durée (`frontend/src/composants/SurveillanceSession.tsx`), avec un avertissement 2 minutes avant la fin ; un appel automatique par minuterie doit utiliser `api.getArrierePlan` pour ne pas la prolonger.
 - Une action protégée se déclare avec `@Permission('ordres.viser')`.
 - Le rôle `responsable` peut être limité à une juridiction (« Aucune » = toutes) et à des chambres / sections / groupes désignés par leur nom : « Première Chambre » couvre la Première Chambre de chaque juridiction de son périmètre (aucune cochée = pas de limite). Règles dans `backend/src/commun/perimetre.ts` ; un ordre garde la chambre de l'agent au moment de la mission.
 - Cycle d'un ordre : brouillon → enregistré (verrouillé, numéroté) → visé → réglé (par le régisseur).
-- Pour corriger un ordre enregistré : suppression avec motif, puis nouvel ordre. Un ordre réglé ne se supprime pas.
+- Pour corriger un ordre enregistré : suppression avec motif, puis nouvel ordre. Un ordre réglé ne peut être supprimé que par l'administrateur national, qui confirme avec son mot de passe.
 - Deux numéros : affichage `42/2026-CRC-CASA` (repart à 1 par juridiction et par année) et traçabilité `OM-2026-000123` (unique).
 - Viser ou régler en lot (liste des ordres) : 100 ordres au maximum, traités un par un avec les mêmes contrôles et une ligne de journal chacun ; un ordre refusé n'empêche pas les autres.
 - Un agent ne peut pas avoir deux ordres enregistrés qui se chevauchent (anti double paiement).
+- Date de l'ordre de mission : le jour du premier départ ou avant.
 - « Fait à … » de l'ordre de mission : ville du compte qui crée l'ordre (agent lié au compte, sinon juridiction du compte, sinon siège), copiée dans l'ordre.
 - Crédits annuels (`backend/src/credits/`) : un crédit intérieur et un crédit étranger par année, pour toute la Cour. L'année est celle de la date de l'ordre. L'enregistrement est refusé au-delà du disponible (crédit − engagé − réglé) ; un brouillon ne consomme rien, une suppression libère le montant.
-- Sans exercice ouvert, rien n'est limité ; à partir du premier exercice ouvert, chaque année doit avoir ses crédits. Clôture : plus aucun nouvel ordre à cette année, solde non reporté. **À décider avec la Cour :** les ordres non réglés à la clôture (aujourd'hui : circuit inchangé).
+- Sans exercice ouvert, rien n'est limité ; à partir du premier exercice ouvert, chaque année doit avoir ses crédits. Clôture : plus aucun nouvel ordre à cette année, solde non reporté. La clôture, la réouverture et la modification d'un crédit demandent le mot de passe de l'administrateur. **À décider avec la Cour :** les ordres non réglés à la clôture (aujourd'hui : circuit inchangé).
 - Les dates/heures sont des heures marocaines « murales », saisies au pas de 15 minutes.
 
 ## Dépendances : alertes connues et acceptées

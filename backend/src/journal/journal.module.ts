@@ -5,5 +5,6 @@ import { JournalService } from './journal.service.js';
 @Module({
   controllers: [JournalController],
   providers: [JournalService],
+  exports: [JournalService],
 })
 export class JournalModule {}

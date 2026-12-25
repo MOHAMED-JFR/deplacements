@@ -26,11 +26,13 @@ import Fenetre from '../../composants/Fenetre';
 import { useNotifier } from '../../composants/Notifications';
 import { aujourdhui, dateFr, horodatageFr } from '../../format';
 import { modePdf, parametresUrl, useDiffere, useSignalPdf } from '../../hooks';
+import { LIBELLE_STATUT } from '../../types';
+import { urlPdfEvenement } from './ImpressionEvenement';
 import ImpressionJournal from './ImpressionJournal';
 
 export type Categorie = 'missions' | 'personnel' | 'sessions' | 'securite';
 
-interface Entree {
+export interface Entree {
   id: number;
   horodatage: string;
   action: string;
@@ -82,7 +84,30 @@ export const CHAMPS: Record<string, string> = {
   triCumul: 'Tri des cumuls', sensCumul: 'Sens', categorie: 'Nature', entite: 'Entité', q: 'Recherche', du: 'Du', au: 'Au',
   interieur: 'Crédit intérieur (DH)', etranger: 'Crédit étranger (DH)', montant: 'Montant (DH)', disponible: 'Solde disponible',
   zone: 'Régime', corps: 'Corps', fonctionnaireId: 'Agent (n°)', agentNom: 'Agent',
+  evenement: 'Événement (n°)', ancienNom: 'Ancien nom', nouveauNom: 'Nouveau nom', operation: 'Opération', permissions: 'Droits', servicesNoms: 'Chambres / sections', nombre: 'Nombre', grade: 'Grade', ancien: 'Ancien montant', nouveau: 'Nouveau montant',
 };
+
+/** Valeurs codées des détails, en clair */
+const VALEURS: Record<string, Record<string, string>> = {
+  statut: LIBELLE_STATUT,
+  role: ROLES,
+  zone: { interieur: 'Intérieur', etranger: 'Étranger' },
+  document: { ordre_mission: 'Ordre de mission', etat_sommes_dues: 'État des sommes dues' },
+  corps: { fonctionnaire: 'Fonctionnaires', magistrat: 'Magistrats' },
+};
+
+/** Détails dans l'ordre de lecture : valeurs simples, puis « Avant », puis « Après » (la base ne garde pas l'ordre d'écriture) */
+export function detailsOrdonnes(d: Record<string, unknown>): [string, unknown][] {
+  const rang = ([k, v]: [string, unknown]) => (k === 'avant' ? 2 : k === 'apres' ? 3 : v !== null && typeof v === 'object' ? 1 : 0);
+  return Object.entries(d).sort((a, b) => rang(a) - rang(b));
+}
+
+/** Détail simple (texte, nombre, oui/non) lisible : « regle » → « Réglé » */
+export function valeurSimple(cle: string, v: unknown): string {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'boolean') return v ? 'Oui' : 'Non';
+  return VALEURS[cle]?.[String(v)] ?? String(v);
+}
 
 const champ = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-cdc-600 focus:ring-2 focus:ring-cdc-100';
 
@@ -374,19 +399,25 @@ export default function PageJournal() {
           {inspecte.details ? (
             <table className="w-full text-sm">
               <tbody className="divide-y divide-slate-100">
-                {Object.entries(inspecte.details).map(([k, v]) => (
+                {detailsOrdonnes(inspecte.details).map(([k, v]) => (
                   <tr key={k} className="align-top">
                     <th className="w-40 py-1.5 pr-3 text-left text-xs font-medium text-slate-500">{CHAMPS[k] ?? k}</th>
                     <td className="py-1.5">
                       {v !== null && typeof v === 'object'
                         ? <pre className="overflow-x-auto rounded bg-slate-50 p-2 text-xs whitespace-pre-wrap">{JSON.stringify(v, null, 2)}</pre>
-                        : <span className="font-mono text-xs">{String(v)}</span>}
+                        : <span className="font-mono text-xs">{valeurSimple(k, v)}</span>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : <p className="text-sm text-slate-500">Aucun détail.</p>}
+          <div className="mt-5 flex justify-end border-t border-slate-100 pt-4">
+            <a href={urlPdfEvenement(inspecte.id)} target="_blank" rel="noopener"
+              className="flex items-center gap-2 rounded-lg bg-cdc-700 px-4 py-2 text-sm font-semibold text-white hover:bg-cdc-800">
+              <Printer className="h-4 w-4" /> Imprimer cet événement
+            </a>
+          </div>
         </Fenetre>
       )}
     </div>}

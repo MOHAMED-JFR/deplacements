@@ -5,10 +5,11 @@ import { useAuth } from './auth';
 import Gabarit from './composants/Gabarit';
 import ChangementObligatoire from './pages/ChangementObligatoire';
 import Connexion from './pages/Connexion';
-import EnConstruction from './pages/EnConstruction';
+import { AccesRefuse, PageIntrouvable } from './pages/PageMessage';
 import PageImpression from './pages/ordres/impression/PageImpression';
 import PageDetailOrdre from './pages/ordres/PageDetailOrdre';
 import PageOrdres from './pages/ordres/PageOrdres';
+import ImpressionEvenement from './pages/journal/ImpressionEvenement';
 import PageJournal from './pages/journal/PageJournal';
 import PageParametres from './pages/parametres/PageParametres';
 import PageSituation from './pages/situation/PageSituation';
@@ -29,7 +30,7 @@ function Protege({ permission, children }: { permission?: string; children: Reac
   if (!utilisateur) return <Navigate to="/connexion" replace />;
   if (utilisateur.doitChangerMotDePasse) return <ChangementObligatoire />;
   if (permission && !peut(permission)) {
-    return <EnConstruction titre="Accès refusé" />;
+    return <AccesRefuse />;
   }
   return children;
 }
@@ -43,6 +44,7 @@ export default function App() {
         path="/ordres/:uid/imprimer/:document"
         element={<Protege permission="ordres.imprimer"><PageImpression /></Protege>}
       />
+      <Route path="/journal/:id/imprimer" element={<Protege permission="journal.voir"><ImpressionEvenement /></Protege>} />
       <Route
         element={
           <Protege>
@@ -57,7 +59,7 @@ export default function App() {
         <Route path="situation" element={<Protege permission="situation.voir"><PageSituation /></Protege>} />
         <Route path="parametres" element={<Protege permission="utilisateurs.gerer"><PageParametres /></Protege>} />
         <Route path="journal" element={<Protege permission="journal.voir"><PageJournal /></Protege>} />
-        <Route path="*" element={<EnConstruction titre="Page introuvable" />} />
+        <Route path="*" element={<PageIntrouvable />} />
       </Route>
     </Routes>
   );
